@@ -371,7 +371,29 @@ export const getLastFiveForm = (player, matches = [], season = 'all', customWeig
     };
 };
 
-// Calculate Premier League-style leaderboards: Golden Boot, Playmaker, Most Wins, Clean Sheets
+// Count unique calendar match nights in a season and return the minimum tracked
+// appearances required to qualify for rate/rating awards (40% of match nights, min 3 once 4+ nights exist).
+// Counting nights instead of raw match docs ensures Big Nights (2 games in 1 night) don't penalize players.
+export const getSeasonMinMatchesForQualification = (matches = [], season = 'all', ratio = 0.4) => {
+    const cleanMatches = deduplicateMatches(matches);
+    const seasonMatches = season && season !== 'all'
+        ? cleanMatches.filter((m) => isMatchInSeason(m, season))
+        : cleanMatches;
+
+    if (seasonMatches.length === 0) return 1;
+
+    const uniqueNights = new Set();
+    seasonMatches.forEach((m, idx) => {
+        const d = getMatchDate(m);
+        uniqueNights.add(d ? d.toDateString() : `nodate_${idx}`);
+    });
+
+    const nightCount = uniqueNights.size;
+    if (nightCount < 4) return 1;
+    return Math.max(3, Math.ceil(nightCount * ratio));
+};
+
+// Calculate Premier League-style leaderboards: Golden Boot, Playmaker, Most Wins, Clean Sheets, Match Rating
 export const getPremierLeagueLeaderboards = (players = [], matches = [], season = '2026', customWeights = {}, getPlayerStatsFn = null) => {
     if (!Array.isArray(players) || players.length === 0) {
         return {
@@ -379,11 +401,13 @@ export const getPremierLeagueLeaderboards = (players = [], matches = [], season 
             playmaker: [],
             mostWins: [],
             cleanSheets: [],
-            matchRating: []
+            matchRating: [],
+            minRatingMatches: 1
         };
     }
 
     const cleanMatches = deduplicateMatches(matches);
+    const minRatingMatches = getSeasonMinMatchesForQualification(cleanMatches, season, 0.4);
 
     const enrichedPlayers = players
         .filter(p => p && p.id && p.name)
@@ -440,19 +464,24 @@ export const getPremierLeagueLeaderboards = (players = [], matches = [], season 
             return b.wins - a.wins;
         });
 
-    // 5. Match Contribution Rating (0-10) Leaderboard (for players with tracked match appearances)
-    const matchRating = [...enrichedPlayers]
-        .filter(p => (p.trackedMatchesPlayed || 0) > 0 && (p.avgMatchRating || 0) > 0)
-        .sort((a, b) => {
-            if (b.avgMatchRating !== a.avgMatchRating) return b.avgMatchRating - a.avgMatchRating;
-            return b.goalContrib - a.goalContrib;
-        });
+    // 5. Match Rating (0-10) Leaderboard: requires 40% of season match nights (falls back if nobody qualifies yet)
+    const allRatedPlayers = [...enrichedPlayers]
+        .filter(p => (p.trackedMatchesPlayed || 0) > 0 && (p.avgMatchRating || 0) > 0);
+    const qualifiedRated = allRatedPlayers.filter(p => (p.trackedMatchesPlayed || 0) >= minRatingMatches);
+    const ratingPool = qualifiedRated.length > 0 ? qualifiedRated : allRatedPlayers;
+
+    const matchRating = ratingPool.sort((a, b) => {
+        if (b.avgMatchRating !== a.avgMatchRating) return b.avgMatchRating - a.avgMatchRating;
+        if (b.trackedMatchesPlayed !== a.trackedMatchesPlayed) return b.trackedMatchesPlayed - a.trackedMatchesPlayed;
+        return b.goalContrib - a.goalContrib;
+    });
 
     return {
         goldenBoot,
         playmaker,
         mostWins,
         cleanSheets,
-        matchRating
+        matchRating,
+        minRatingMatches
     };
 };

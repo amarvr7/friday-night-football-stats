@@ -146,6 +146,7 @@ const LeaderboardGrid = ({
                                     </h3>
                                     <span className="text-[9px] sm:text-[10px] text-slate-500 font-bold uppercase tracking-widest block">
                                         {filterYear !== 'all' ? `${filterYear} Season` : 'All-Time'}
+                                        {cat.id === 'avgMatchRating' && plLeaderboards.minRatingMatches > 1 ? ` · Min ${plLeaderboards.minRatingMatches} GP` : ''}
                                     </span>
                                 </div>
                             </div>

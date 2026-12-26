@@ -7,7 +7,8 @@ import {
     calculateAllMatchRatings,
     calculatePowerRating,
     getLastFiveForm,
-    getPremierLeagueLeaderboards
+    getPremierLeagueLeaderboards,
+    getSeasonMinMatchesForQualification
 } from '../statsEngine';
 import {
     getPlayerStats,
@@ -306,6 +307,62 @@ describe('Statistical Calculations & Edge Cases (statsEngine & helpers)', () => 
         const vetPower = calculatePowerRating({ id: 'p1', name: 'Amar', baseTier: 'developing' }, twelveStrongMatches);
         expect(vetPower.recentCount).toBe(12);
         expect(vetPower.powerRating).toBeGreaterThan(7.8);
+    });
+
+    test('40% match-night qualification prevents short hot streaks from beating season regulars on MVP & Standings', () => {
+        const regular = { id: 'carlos', name: 'Carlos' };
+        const partTimer = { id: 'figo', name: 'Figo' };
+        const other = { id: 'other', name: 'Other' };
+
+        // 20 unique Friday nights (plus 2 extra Big Night Game 2s on existing nights => still 20 unique nights, 40% = 8 min GP)
+        const twentyNightMatches = Array.from({ length: 20 }).map((_, idx) => {
+            const stats = {
+                other: { team: 'white', goals: 0, assists: 0, win: 0, cleanSheet: false, goalsFor: 1, goalsAgainst: 3, ownGoals: 0 }
+            };
+            // Carlos plays 16 of 20 nights with consistently strong performances (~7.8-8.2)
+            if (idx < 16) {
+                stats.carlos = { team: 'blue', goals: 1, assists: 1, win: 1, cleanSheet: false, goalsFor: 3, goalsAgainst: 1, ownGoals: 0 };
+            }
+            // Figo plays only 4 nights with explosive 3G+1A MOTM performances (~9.8+)
+            if (idx < 4) {
+                stats.figo = { team: 'blue', goals: 3, assists: 1, win: 1, cleanSheet: false, goalsFor: 5, goalsAgainst: 1, ownGoals: 0 };
+            }
+            return {
+                id: `night_${idx}`,
+                date: { seconds: baseDate2026 + idx * 7 * 86400 },
+                motm: idx < 4 ? 'figo' : 'carlos',
+                stats
+            };
+        });
+
+        // Add 2 Big Night Game 2s on the same calendar days as night 0 and night 1
+        twentyNightMatches.push(
+            {
+                id: 'bignight_0',
+                date: { seconds: baseDate2026 + 3600 },
+                stats: { other: { team: 'white', goals: 1, assists: 0, win: 1, cleanSheet: false, goalsFor: 2, goalsAgainst: 1, ownGoals: 0 } }
+            },
+            {
+                id: 'bignight_1',
+                date: { seconds: baseDate2026 + 7 * 86400 + 3600 },
+                stats: { other: { team: 'white', goals: 1, assists: 0, win: 1, cleanSheet: false, goalsFor: 2, goalsAgainst: 1, ownGoals: 0 } }
+            }
+        );
+
+        // 20 unique nights => 40% = 8 games required (Big Nights don't inflate the night count)
+        expect(getSeasonMinMatchesForQualification(twentyNightMatches, '2026', 0.4)).toBe(8);
+
+        const boards = getPremierLeagueLeaderboards([regular, partTimer, other], twentyNightMatches, '2026', DEFAULT_RATING_WEIGHTS, getPlayerStats);
+        expect(boards.minRatingMatches).toBe(8);
+        // Carlos qualifies (16 >= 8) and leads Match Rating; Figo (4 < 8) does not displace him
+        expect(boards.matchRating[0].name).toBe('Carlos');
+        expect(boards.matchRating.find(p => p.name === 'Figo')).toBeUndefined();
+
+        // Standings smoothing (6-game prior) also ranks 16-game Carlos ahead of 4-game Figo
+        const carlosStats = getPlayerStats(regular, twentyNightMatches, '2026');
+        const figoStats = getPlayerStats(partTimer, twentyNightMatches, '2026');
+        expect(figoStats.avgMatchRating).toBeGreaterThan(carlosStats.avgMatchRating);
+        expect(carlosStats.standingsRating).toBeGreaterThan(figoStats.standingsRating);
     });
 
     test('builds Golden Boot, Playmaker, Most Wins, and Clean Sheet leaderboards accurately', () => {

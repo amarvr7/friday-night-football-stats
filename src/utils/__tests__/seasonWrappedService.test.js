@@ -128,6 +128,29 @@ describe('Season Wrapped Service & API Route', () => {
         expect(buildSeasonWrappedPayload('2027', players, matches)).toBeNull();
     });
 
+    test('Player of the Season (MVP) requires 40% of season match nights so short hot streaks cannot steal MVP', () => {
+        const seasonPlayers = [
+            { id: 'carlos', name: 'Carlos' },
+            { id: 'figo', name: 'Figo' },
+            { id: 'other', name: 'Other' }
+        ];
+        const seasonMatches = Array.from({ length: 15 }).map((_, idx) => ({
+            id: `sm_${idx}`,
+            date: { seconds: day1 + idx * 7 * 86400 },
+            motm: idx < 3 ? 'figo' : 'carlos',
+            stats: {
+                ...(idx < 12 ? { carlos: { team: 'blue', goals: 1, assists: 1, win: 1, cleanSheet: false, goalsFor: 3, goalsAgainst: 1, ownGoals: 0 } } : {}),
+                ...(idx < 3 ? { figo: { team: 'blue', goals: 3, assists: 2, win: 1, cleanSheet: true, goalsFor: 5, goalsAgainst: 0, ownGoals: 0 } } : {}),
+                other: { team: 'white', goals: 0, assists: 0, win: 0, cleanSheet: false, goalsFor: 1, goalsAgainst: 3, ownGoals: 0 }
+            }
+        }));
+
+        const wrappedPayload = buildSeasonWrappedPayload('2026', seasonPlayers, seasonMatches);
+        // 15 unique nights => min 6 games required (40%); Carlos (12 GP) wins MVP over Figo (3 GP)
+        expect(wrappedPayload.awards.mvp.name).toBe('Carlos');
+        expect(wrappedPayload.awards.mvp.detail).toContain('min 6');
+    });
+
     test('validateSeasonWrappedResponse rejects invented telemetry and accepts valid responses', () => {
         expect(validateSeasonWrappedResponse(validAiWrapped).valid).toBe(true);
 

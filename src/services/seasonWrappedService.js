@@ -6,6 +6,7 @@ import {
     calculateMatchContributionRating,
     computeMatchFingerprint,
     getPremierLeagueLeaderboards,
+    getSeasonMinMatchesForQualification,
     safeNum
 } from '../utils/statsEngine';
 import {
@@ -67,7 +68,7 @@ export const computeSeasonWrappedFingerprint = (season, players = [], matches = 
         .sort()
         .join('|');
 
-    return `wrapped:${seasonKey}#${seasonMatches.length}#${matchPart}#${manualPart}`;
+    return `wrapped-v2:${seasonKey}#${seasonMatches.length}#${matchPart}#${manualPart}`;
 };
 
 // Find the strongest teammate pairing within a single season's tracked matches
@@ -281,10 +282,9 @@ export const buildSeasonWrappedPayload = (
     const totalPlayerAssists = activePlayers.reduce((acc, p) => acc + p.assists, 0);
     const totalHatTricks = activePlayers.reduce((acc, p) => acc + (p.hatTricks || 0), 0);
 
-    // Leaderboards using shared Premier League tie-breakers
+    // Leaderboards using shared Premier League tie-breakers (40% match-night floor for MVP & Match Rating)
     const boards = getPremierLeagueLeaderboards(players, matches, seasonKey, ratingWeights, getPlayerStats);
-
-    const minMatchesForMvp = seasonMatches.length >= 4 ? 3 : 1;
+    const minMatchesForMvp = getSeasonMinMatchesForQualification(seasonMatches, seasonKey, 0.4);
     const mvpCandidates = boards.matchRating.filter((p) => (p.trackedMatchesPlayed || 0) >= minMatchesForMvp);
     const mvpWinner =
         mvpCandidates[0] ||
@@ -355,7 +355,7 @@ export const buildSeasonWrappedPayload = (
                       mvpWinner,
                       'Avg Match Rating',
                       mvpWinner.avgMatchRating > 0 ? `${mvpWinner.avgMatchRating.toFixed(1)}/10` : `${mvpWinner.powerRating.toFixed(1)}/10`,
-                      `${mvpWinner.goals}G · ${mvpWinner.assists}A · ${mvpWinner.gamesPlayed} GP`
+                      `${mvpWinner.goals}G · ${mvpWinner.assists}A · ${mvpWinner.trackedMatchesPlayed || mvpWinner.gamesPlayed} tracked GP${minMatchesForMvp > 1 ? ` (min ${minMatchesForMvp})` : ''}`
                   )
                 : null,
             goldenBoot: goldenBootWinner

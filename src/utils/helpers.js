@@ -3,7 +3,6 @@ import {
     deduplicateMatches,
     calculateMatchContributionRating,
     calculatePowerRating,
-    getPlayerBaseTier,
     getLastFiveForm,
     safeNum
 } from './statsEngine';
@@ -266,10 +265,9 @@ export const getPlayerStats = (player, matches = [], season = 'all', customWeigh
     const formInfo = getLastFiveForm(player, cleanMatches, season, customWeights);
     const powerInfo = calculatePowerRating(player, cleanMatches, customWeights);
     const trackedCount = matchStats.gamesPlayed || 0;
-    const baseTier = getPlayerBaseTier(player);
-    // Lightly smoothed season rating (2-game prior) for fair standings ranking without letting 1-game flukes jump veterans
+    // Smoothed season rating (6-game neutral prior at 6.0) for fair standings ranking so short hot streaks don't jump regulars
     const standingsRating = trackedCount > 0
-        ? Number((((matchStats.totalMatchRating || 0) + baseTier.rating * 2) / (trackedCount + 2)).toFixed(2))
+        ? Number((((matchStats.totalMatchRating || 0) + 6.0 * 6) / (trackedCount + 6)).toFixed(2))
         : 0;
 
     return {
