@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import { TrendingUp, Save, AlertCircle } from 'lucide-react';
 import { doc, updateDoc, increment } from 'firebase/firestore';
 import { db, PROJECT_ID, COLLECTIONS } from '../services/firebase';
-import { getPlayerHistoricalBaseline, calculateStatsFromMatches, getPlayerStats } from '../utils/helpers';
+import { getPlayerHistoricalBaseline, calculateStatsFromMatches, getPlayerStats, getSeasonFieldName, BASE_SEASONS } from '../utils/helpers';
 
-// The 2026 leaderboards read from the nested season2026 map (plus match docs),
-// while all-time views read historical + matches + season2026. gamesPlayed is stored as
-// season2026.games, hence the mapping.
-const SEASON_2026_FIELD_MAP = {
+// Season leaderboards read from the nested seasonYYYY map (plus match docs for that year),
+// while all-time views read historical + matches + all seasonYYYY maps. gamesPlayed is stored
+// as seasonYYYY.games, hence the mapping.
+const SEASON_FIELD_MAP = {
     goals: 'goals',
     assists: 'assists',
     wins: 'wins',
@@ -19,9 +19,10 @@ const SEASON_2026_FIELD_MAP = {
     ownGoals: 'ownGoals'
 };
 
-export default function StatsLogger({ players, matches = [], onBack }) {
+export default function StatsLogger({ players, matches = [], availableSeasons = BASE_SEASONS, defaultSeason = '2026', onBack }) {
     const [selectedPlayer, setSelectedPlayer] = useState('');
-    const [targetSeason, setTargetSeason] = useState('2026'); // '2026' or 'alltime'
+    const [selectedTarget, setSelectedTarget] = useState(null); // null => defaultSeason, or '2026' | '2027' | 'alltime'
+    const targetSeason = selectedTarget ?? defaultSeason;
     const [statsForm, setStatsForm] = useState({
         goals: '',
         assists: '',
@@ -62,8 +63,8 @@ export default function StatsLogger({ players, matches = [], onBack }) {
         Object.keys(statsForm).forEach(key => {
             const value = key === 'wins' ? (parseFloat(statsForm[key]) || 0) : (parseInt(statsForm[key], 10) || 0);
             if (value !== 0) {
-                if (targetSeason === '2026') {
-                    const fieldPath = `season2026.${SEASON_2026_FIELD_MAP[key]}`;
+                if (targetSeason !== 'alltime') {
+                    const fieldPath = `${getSeasonFieldName(targetSeason)}.${SEASON_FIELD_MAP[key]}`;
                     updates[fieldPath] = increment(value);
                     // Also increment top-level for legacy compatibility
                     updates[key] = increment(value);
@@ -107,7 +108,7 @@ export default function StatsLogger({ players, matches = [], onBack }) {
             if (parseVal('goalsAgainst')) summary.push(`${statsForm.goalsAgainst} GA`);
             if (parseVal('ownGoals')) summary.push(`${statsForm.ownGoals} OG`);
 
-            alert(`Successfully updated ${player.name} (${targetSeason === '2026' ? '2026 season' : 'all-time'}):\n${summary.join(', ')}`);
+            alert(`Successfully updated ${player.name} (${targetSeason !== 'alltime' ? `${targetSeason} season` : 'all-time'}):\n${summary.join(', ')}`);
 
             setStatsForm({
                 goals: '',
@@ -154,25 +155,28 @@ export default function StatsLogger({ players, matches = [], onBack }) {
                 <form onSubmit={handleSaveStats}>
                     <div className="mb-6">
                         <label className="block text-slate-300 font-bold mb-2 text-sm">Apply Stats To</label>
-                        <div className="flex bg-slate-900 rounded-lg p-1 border border-slate-700/50 mb-2">
+                        <div className="flex bg-slate-900 rounded-lg p-1 border border-slate-700/50 mb-2 gap-1">
+                            {availableSeasons.map(year => (
+                                <button
+                                    key={year}
+                                    type="button"
+                                    onClick={() => setSelectedTarget(year)}
+                                    className={`flex-1 px-3 py-2.5 rounded-md text-xs font-bold transition-all ${targetSeason === year ? 'bg-green-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'}`}
+                                >
+                                    {year} Season
+                                </button>
+                            ))}
                             <button
                                 type="button"
-                                onClick={() => setTargetSeason('2026')}
-                                className={`flex-1 px-3 py-2.5 rounded-md text-xs font-bold transition-all ${targetSeason === '2026' ? 'bg-green-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'}`}
-                            >
-                                2026 Season
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setTargetSeason('alltime')}
+                                onClick={() => setSelectedTarget('alltime')}
                                 className={`flex-1 px-3 py-2.5 rounded-md text-xs font-bold transition-all ${targetSeason === 'alltime' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'}`}
                             >
                                 All-Time (Legacy)
                             </button>
                         </div>
                         <p className="text-xs text-slate-500">
-                            {targetSeason === '2026'
-                                ? 'Counts towards the 2026 season leaderboards AND all-time totals.'
+                            {targetSeason !== 'alltime'
+                                ? `Counts towards the ${targetSeason} season leaderboards AND all-time totals.`
                                 : 'Counts towards all-time baseline totals only (pre-2026 / legacy corrections).'}
                         </p>
                     </div>
@@ -193,12 +197,12 @@ export default function StatsLogger({ players, matches = [], onBack }) {
                     </div>
 
                     {selectedPlayerData && (() => {
-                        const isSeason2026 = targetSeason === '2026';
-                        const computedStats = getPlayerStats(selectedPlayerData, matches, isSeason2026 ? '2026' : 'all');
+                        const isSeasonTarget = targetSeason !== 'alltime';
+                        const computedStats = getPlayerStats(selectedPlayerData, matches, isSeasonTarget ? targetSeason : 'all');
                         return (
                             <div className="bg-slate-900 rounded-lg p-4 mb-6 border border-slate-700">
                                 <h3 className="text-sm font-bold text-slate-400 uppercase mb-1">
-                                    Current {isSeason2026 ? '2026 Season' : 'All-Time'} Totals for {selectedPlayerData.name}
+                                    Current {isSeasonTarget ? `${targetSeason} Season` : 'All-Time'} Totals for {selectedPlayerData.name}
                                 </h3>
                                 <p className="text-[11px] text-slate-500 mb-3">
                                     Includes logged matches + manual adjustments.

@@ -30,12 +30,12 @@ const formatValue = (value, format) => {
 
 const pctOf = (part, total) => (total > 0 ? Math.round((part / total) * 100) : 50);
 
-const buildComparableStats = (player, matches, filterYear, playerStreaks) => {
+const buildComparableStats = (player, matches, filterYear, playerStreaks, ratingWeights = {}) => {
     if (!player) return null;
-    const stats = getPlayerStats(player, matches, filterYear);
+    const stats = getPlayerStats(player, matches, filterYear, ratingWeights);
     return {
         ...stats,
-        overall: calculateOverall(player, stats, playerStreaks?.[player.id], filterYear === '2026')
+        overall: calculateOverall(player, stats, playerStreaks?.[player.id], filterYear !== 'all')
     };
 };
 
@@ -114,7 +114,7 @@ const SplitBar = ({ left, right, leftTone = 'bg-cyan-500', rightTone = 'bg-pink-
     );
 };
 
-const CompareView = ({ players, matches, playerStreaks, filterYear, initialA = null, initialB = null, onSelectPlayer }) => {
+const CompareView = ({ players, matches, playerStreaks, ratingWeights = {}, filterYear, initialA = null, initialB = null, onSelectPlayer }) => {
     const [idA, setIdA] = useState(initialA);
     const [idB, setIdB] = useState(initialB);
 
@@ -127,8 +127,8 @@ const CompareView = ({ players, matches, playerStreaks, filterYear, initialA = n
     const playerA = players.find(p => p.id === idA) || null;
     const playerB = players.find(p => p.id === idB) || null;
 
-    const statsA = useMemo(() => buildComparableStats(playerA, matches, filterYear, playerStreaks), [playerA, matches, filterYear, playerStreaks]);
-    const statsB = useMemo(() => buildComparableStats(playerB, matches, filterYear, playerStreaks), [playerB, matches, filterYear, playerStreaks]);
+    const statsA = useMemo(() => buildComparableStats(playerA, matches, filterYear, playerStreaks, ratingWeights), [playerA, matches, filterYear, playerStreaks, ratingWeights]);
+    const statsB = useMemo(() => buildComparableStats(playerB, matches, filterYear, playerStreaks, ratingWeights), [playerB, matches, filterYear, playerStreaks, ratingWeights]);
 
     const headToHead = useMemo(() => {
         if (!playerA || !playerB) return null;
@@ -141,7 +141,7 @@ const CompareView = ({ players, matches, playerStreaks, filterYear, initialA = n
     };
 
     const bothSelected = !!(playerA && playerB);
-    const seasonLabel = filterYear === '2026' ? '2026 Season' : 'All-Time';
+    const seasonLabel = filterYear !== 'all' ? `${filterYear} Season` : 'All-Time';
 
     return (
         <div className="p-3 sm:p-4 space-y-4">

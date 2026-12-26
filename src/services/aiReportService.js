@@ -1,5 +1,5 @@
 import { computeMatchFingerprint, calculateAllMatchRatings, safeNum } from '../utils/statsEngine';
-import { getPlayerStats } from '../utils/helpers';
+import { getPlayerStats, getMatchSeason } from '../utils/helpers';
 import { formatMatchDate, getMatchDate } from '../utils/matchHelpers';
 
 export const OPENROUTER_MODEL = 'anthropic/claude-haiku-5.5';
@@ -69,6 +69,7 @@ export const buildVerifiedMatchPayload = (match, players = [], allMatches = [], 
 
     const ratingsMap = calculateAllMatchRatings(match, players, customWeights);
     const motmPlayer = match.motm ? players.find(p => p.id === match.motm) : null;
+    const matchSeason = getMatchSeason(match) || '2026';
 
     const verifiedPerformances = playerIds.map(pid => {
         const pStats = match.stats[pid];
@@ -76,7 +77,7 @@ export const buildVerifiedMatchPayload = (match, players = [], allMatches = [], 
         const name = playerObj?.name || 'Unknown';
         const teamLabel = pStats.team === 'blue' ? labels.blue : labels.white;
         const mcr = ratingsMap[pid]?.rating ?? 6.0;
-        const seasonStats = playerObj ? getPlayerStats(playerObj, allMatches, '2026', customWeights) : null;
+        const seasonStats = playerObj ? getPlayerStats(playerObj, allMatches, matchSeason, customWeights) : null;
 
         return {
             name,
@@ -99,6 +100,7 @@ export const buildVerifiedMatchPayload = (match, players = [], allMatches = [], 
 
     return {
         matchId: match.id || 'pending',
+        season: matchSeason,
         fingerprint: computeMatchFingerprint(match),
         dateLabel: formatMatchDate(match),
         punditPersona: getPunditPersonaForMatch(match),
@@ -247,7 +249,7 @@ export const buildDeterministicFallbackReport = (verifiedPayload) => {
                 : `Friday Night Drama: ${scoreStr}!`,
             summary: `${outcome.winner === 'Draw' ? 'Neither side would blink under the Friday night lights!' : `${outcome.winner} came to play and left no doubt on the scoreboard!`} ${leader ? `${leader.name} led the charge with a ${leader.matchContributionRating.toFixed(1)} rating.` : ''}`,
             hotTake: leader
-                ? `With a ${leader.matchContributionRating.toFixed(1)}/10 rating tonight, ${leader.name} is setting the standard for the 2026 campaign.`
+                ? `With a ${leader.matchContributionRating.toFixed(1)}/10 rating tonight, ${leader.name} is setting the standard for the ${verifiedPayload.season || 'current'} campaign.`
                 : `Defense wins championships, and tonight's numbers prove every goal contribution matters.`
         }
     };

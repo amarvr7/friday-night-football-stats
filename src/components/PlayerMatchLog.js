@@ -43,7 +43,7 @@ const PlayerMatchLog = ({ player, matches = [], players = [], season = 'all', ra
 
             {log.length === 0 && (
                 <p className="text-slate-500 text-xs text-center py-4">
-                    No tracked matches {season === '2026' ? 'this season' : 'yet'}.
+                    No tracked matches {season !== 'all' ? `in ${season}` : 'yet'}.
                 </p>
             )}
 
@@ -56,7 +56,11 @@ const PlayerMatchLog = ({ player, matches = [], players = [], season = 'all', ra
                         >
                             {row.result}
                         </span>
-                        <span className="text-slate-500 font-bold w-12 flex-shrink-0 tabular-nums">{row.summary.dateLabel}</span>
+                        <span className="text-slate-500 font-bold w-16 flex-shrink-0 tabular-nums">
+                            {season === 'all' && row.summary.date
+                                ? row.summary.date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: '2-digit' })
+                                : row.summary.dateLabel}
+                        </span>
 
                         <span className="flex-1 min-w-0 flex items-center gap-1 font-mono font-bold">
                             <span className={`truncate font-sans uppercase text-[10px] ${teamTone(row.teamLabel)}`}>{row.teamLabel}</span>

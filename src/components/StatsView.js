@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { ArrowDown, ArrowUp, BarChart2, Search, Plus, Edit2, Trash2, Share2, ChevronDown, ChevronUp } from 'lucide-react';
-import { calculateOverall, getPlayerStats } from '../utils/helpers';
+import { ArrowDown, ArrowUp, BarChart2, Search, Plus, Edit2, Trash2, Share2, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
+import { calculateOverall, getPlayerStats, BASE_SEASONS } from '../utils/helpers';
 import { filterMatchesBySeason, getMatchSummary } from '../utils/matchHelpers';
 import LeaderboardGrid from './LeaderboardGrid';
 import CompareView from './CompareView';
@@ -21,12 +21,15 @@ const StatsView = ({
     matches,
     playerStreaks,
     ratingWeights = {},
+    availableSeasons = BASE_SEASONS,
+    defaultSeason = '2026',
     onSelectPlayer,
     onAddMatch,
     onEditMatch,
     onDeleteMatch,
     currentUserRole,
     navRequest = null,
+    onOpenWrapped = null,
     onRegenerateReport = null,
     generatingMatchId = null,
     reportErrors = {}
@@ -34,7 +37,8 @@ const StatsView = ({
     const [sortField, setSortField] = useState('overall');
     const [sortDesc, setSortDesc] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
-    const [filterYear, setFilterYear] = useState(navRequest?.season || '2026');
+    const [selectedYear, setSelectedYear] = useState(navRequest?.season || null);
+    const filterYear = selectedYear ?? defaultSeason;
     const [viewMode, setViewMode] = useState(navRequest?.mode || 'leaderboards'); // 'leaderboards' | 'players' | 'matches' | 'compare'
     const [expandedMatches, setExpandedMatches] = useState({});
     const [compareA, setCompareA] = useState(navRequest?.compareA || null);
@@ -42,7 +46,7 @@ const StatsView = ({
     useEffect(() => {
         if (!navRequest) return;
         if (navRequest.mode) setViewMode(navRequest.mode);
-        if (navRequest.season) setFilterYear(navRequest.season);
+        if (navRequest.season) setSelectedYear(navRequest.season);
         if (navRequest.compareA !== undefined) setCompareA(navRequest.compareA);
     }, [navRequest]);
 
@@ -55,7 +59,7 @@ const StatsView = ({
             return {
                 ...p,
                 ...dynamicStats,
-                overall: calculateOverall(p, dynamicStats, playerStreaks && playerStreaks[p.id], filterYear === '2026')
+                overall: calculateOverall(p, dynamicStats, playerStreaks && playerStreaks[p.id], filterYear !== 'all')
             };
         }).filter(p => filterYear === 'all' || p.gamesPlayed > 0);
     }, [players, matches, filterYear, playerStreaks, ratingWeights]);
@@ -161,14 +165,27 @@ const StatsView = ({
             {/* Sticky Control Bar */}
             <div className="p-3 sm:p-4 border-b border-slate-700/80 sticky top-14 z-20 bg-slate-900/95 backdrop-blur-md rounded-t-2xl">
                 <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2.5 sm:gap-3">
-                    <div className="flex items-center justify-between">
-                        <h2 className="text-lg sm:text-2xl font-black text-white flex items-center gap-2 uppercase italic tracking-wide">
-                            <BarChart2 className="text-blue-400" size={20} /> Stats Hub
-                        </h2>
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                            <h2 className="text-lg sm:text-2xl font-black text-white flex items-center gap-2 uppercase italic tracking-wide">
+                                <BarChart2 className="text-blue-400" size={20} /> Stats Hub
+                            </h2>
+                            {onOpenWrapped && (
+                                <button
+                                    type="button"
+                                    onClick={() => onOpenWrapped(filterYear !== 'all' ? filterYear : defaultSeason)}
+                                    className="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-black bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white shadow-sm flex items-center gap-1 transition-all"
+                                >
+                                    <Sparkles size={12} /> {filterYear !== 'all' ? filterYear : defaultSeason} Wrapped
+                                </button>
+                            )}
+                        </div>
                         {/* Season Toggle on Mobile Header Row */}
                         <div className="flex sm:hidden bg-slate-950 rounded-lg p-1 border border-slate-800">
-                            <button onClick={() => setFilterYear('all')} className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${filterYear === 'all' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-500'}`}>All Time</button>
-                            <button onClick={() => setFilterYear('2026')} className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${filterYear === '2026' ? 'bg-green-600 text-white shadow-sm' : 'text-slate-500'}`}>2026</button>
+                            <button onClick={() => setSelectedYear('all')} className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all ${filterYear === 'all' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-500'}`}>All</button>
+                            {availableSeasons.map(year => (
+                                <button key={year} onClick={() => setSelectedYear(year)} className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all ${filterYear === year ? 'bg-green-600 text-white shadow-sm' : 'text-slate-500'}`}>{year}</button>
+                            ))}
                         </div>
                     </div>
 
@@ -189,8 +206,10 @@ const StatsView = ({
                             ))}
                         </div>
                         <div className="hidden sm:flex bg-slate-950 rounded-xl p-1 border border-slate-800">
-                            <button onClick={() => setFilterYear('all')} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${filterYear === 'all' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}>All Time</button>
-                            <button onClick={() => setFilterYear('2026')} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${filterYear === '2026' ? 'bg-green-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}>2026</button>
+                            <button onClick={() => setSelectedYear('all')} className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${filterYear === 'all' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}>All Time</button>
+                            {availableSeasons.map(year => (
+                                <button key={year} onClick={() => setSelectedYear(year)} className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${filterYear === year ? 'bg-green-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}>{year}</button>
+                            ))}
                         </div>
                     </div>
                 </div>
@@ -305,6 +324,7 @@ const StatsView = ({
                         players={players}
                         matches={matches}
                         playerStreaks={playerStreaks}
+                        ratingWeights={ratingWeights}
                         filterYear={filterYear}
                         initialA={compareA}
                         onSelectPlayer={(p) => onSelectPlayer(p, filterYear)}
@@ -320,7 +340,7 @@ const StatsView = ({
                             </button>
                         )}
                         {filteredMatches.map(m => {
-                            const summary = getMatchSummary(m, players);
+                            const summary = getMatchSummary(m, players, ratingWeights);
                             if (!summary) return null;
                             const { blueScore, whiteScore, labels, isRedGreen, wentToPks, pkWinner, motmPlayer, blueEvents, whiteEvents } = summary;
                             const date = summary.date ? summary.date.toLocaleDateString() : 'Just Now';

@@ -4,8 +4,9 @@ import { addDoc, collection, serverTimestamp, doc, updateDoc, getDocs, writeBatc
 import { db, PROJECT_ID, COLLECTIONS } from '../services/firebase';
 import SEED_DATA from '../utils/seedData';
 import { DEFAULT_RATING_WEIGHTS } from '../utils/statsEngine';
+import { getPlayerStats } from '../utils/helpers';
 
-export default function AdminTools({ user, players, availableLegends, setShowImporter, handleSeedData, ratingWeights = DEFAULT_RATING_WEIGHTS }) {
+export default function AdminTools({ user, players, matches = [], availableLegends, setShowImporter, handleSeedData, ratingWeights = DEFAULT_RATING_WEIGHTS }) {
     const [newPlayerName, setNewPlayerName] = useState('');
     const [quickAddPlayer, setQuickAddPlayer] = useState('');
     const [showRatingConfig, setShowRatingConfig] = useState(false);
@@ -77,14 +78,22 @@ export default function AdminTools({ user, players, availableLegends, setShowImp
         try {
             if (existingPlayer) {
                 const ref = doc(db, 'artifacts', PROJECT_ID, 'public', 'data', COLLECTIONS.PLAYERS, existingPlayer.id);
+                const updatedHistorical = {
+                    ...(existingPlayer.historical || {}),
+                    ...historical
+                };
+                const allStats = getPlayerStats({ ...existingPlayer, historical: updatedHistorical }, matches, 'all', ratingWeights);
                 await updateDoc(ref, {
-                    historical: {
-                        ...(existingPlayer.historical || {}),
-                        ...historical
-                    },
-                    goals: seedPlayer.goals,
-                    wins: seedPlayer.wins,
-                    gamesPlayed: seedPlayer.gamesPlayed
+                    historical: updatedHistorical,
+                    goals: allStats.goals,
+                    wins: allStats.wins,
+                    gamesPlayed: allStats.gamesPlayed,
+                    assists: allStats.assists,
+                    cleanSheets: allStats.cleanSheets,
+                    motms: allStats.motms,
+                    goalsFor: allStats.goalsFor,
+                    goalsAgainst: allStats.goalsAgainst,
+                    ownGoals: allStats.ownGoals
                 });
                 alert(`Updated ${seedPlayer.name}'s baseline stats!`);
             } else {

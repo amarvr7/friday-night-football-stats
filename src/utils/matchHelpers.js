@@ -1,4 +1,4 @@
-import { isMatchIn2026 } from './helpers';
+import { isMatchInSeason } from './helpers';
 import { deduplicateMatches, calculateMatchContributionRating, calculateAllMatchRatings } from './statsEngine';
 
 const DEFAULT_LABELS = { blue: 'Blue', white: 'White' };
@@ -18,6 +18,71 @@ export const formatMatchDate = (match, options = { day: 'numeric', month: 'short
     return date.toLocaleDateString(undefined, options);
 };
 
+// Format a Date or match object as a local YYYY-MM-DD string for <input type="date">
+// Uses local calendar components so US/negative UTC offsets never shift Friday night to Saturday.
+export const formatDateInputValue = (dateOrMatch = new Date()) => {
+    let date = null;
+    if (dateOrMatch instanceof Date) {
+        date = dateOrMatch;
+    } else if (dateOrMatch && typeof dateOrMatch === 'object' && ('date' in dateOrMatch || 'stats' in dateOrMatch)) {
+        date = getMatchDate(dateOrMatch);
+    } else if (dateOrMatch) {
+        const parsed = new Date(dateOrMatch);
+        date = isNaN(parsed.getTime()) ? null : parsed;
+    }
+    const safeDate = date && !isNaN(date.getTime()) ? date : new Date();
+    const year = safeDate.getFullYear();
+    const month = String(safeDate.getMonth() + 1).padStart(2, '0');
+    const day = String(safeDate.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+};
+
+// Parse a YYYY-MM-DD date picker string into a local Date without UTC midnight day-shift bugs.
+// - If editing an existing match on the same calendar day, preserves its exact timestamp.
+// - If moving an existing match to a new day, preserves its time-of-day.
+// - If creating a match for today, uses the current time (preserving Big Night Game 1/2 order).
+// - Otherwise defaults to 19:00 local time (Friday Night Football kickoff).
+export const parseDateInputValue = (dateStr, existingDate = null, now = new Date()) => {
+    if (typeof dateStr !== 'string') return existingDate || now;
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+    if (!match) return existingDate || now;
+
+    const year = Number(match[1]);
+    const monthIndex = Number(match[2]) - 1;
+    const day = Number(match[3]);
+
+    if (existingDate instanceof Date && !isNaN(existingDate.getTime())) {
+        if (
+            existingDate.getFullYear() === year &&
+            existingDate.getMonth() === monthIndex &&
+            existingDate.getDate() === day
+        ) {
+            return new Date(existingDate.getTime());
+        }
+        return new Date(
+            year,
+            monthIndex,
+            day,
+            existingDate.getHours(),
+            existingDate.getMinutes(),
+            existingDate.getSeconds(),
+            existingDate.getMilliseconds()
+        );
+    }
+
+    if (
+        now instanceof Date &&
+        !isNaN(now.getTime()) &&
+        now.getFullYear() === year &&
+        now.getMonth() === monthIndex &&
+        now.getDate() === day
+    ) {
+        return new Date(now.getTime());
+    }
+
+    return new Date(year, monthIndex, day, 19, 0, 0, 0);
+};
+
 export const isSameCalendarDay = (a, b) => {
     const dateA = getMatchDate(a);
     const dateB = getMatchDate(b);
@@ -25,11 +90,11 @@ export const isSameCalendarDay = (a, b) => {
     return dateA.toDateString() === dateB.toDateString();
 };
 
-// Filter matches down to the requested season ('all' or '2026'), deduplicating rapid duplicate submissions
+// Filter matches down to the requested season ('all', '2026', '2027', ...), deduplicating rapid duplicate submissions
 export const filterMatchesBySeason = (matches = [], season = 'all') => {
     const clean = deduplicateMatches(matches);
-    if (season === 'all') return clean;
-    return clean.filter(isMatchIn2026);
+    if (!season || season === 'all') return clean;
+    return clean.filter(m => isMatchInSeason(m, season));
 };
 
 // Goals/assists/own-goal events credited to a team, built from per-player stats

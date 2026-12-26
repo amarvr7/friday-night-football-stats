@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Activity } from 'lucide-react';
+import { Activity, Calendar } from 'lucide-react';
+import { formatDateInputValue, getMatchDate, parseDateInputValue } from '../utils/matchHelpers';
 
 const MatchLogger = ({ players, onSave, onCancel, initialTeams, editingMatch }) => {
     const [selectedPlayers, setSelectedPlayers] = useState([]);
@@ -10,6 +11,7 @@ const MatchLogger = ({ players, onSave, onCancel, initialTeams, editingMatch }) 
     const [whiteOwnGoals, setWhiteOwnGoals] = useState(0);
     const [motm, setMotm] = useState(null);
     const [pkWinner, setPkWinner] = useState(null);
+    const [matchDate, setMatchDate] = useState(() => formatDateInputValue(editingMatch || new Date()));
 
     // Initialize from editing match or pre-filled teams
     React.useEffect(() => {
@@ -21,12 +23,14 @@ const MatchLogger = ({ players, onSave, onCancel, initialTeams, editingMatch }) 
             setPkWinner(editingMatch.pkWinner || null);
             setBlueOwnGoals(editingMatch.blueOwnGoals || 0);
             setWhiteOwnGoals(editingMatch.whiteOwnGoals || 0);
+            setMatchDate(formatDateInputValue(editingMatch));
         } else if (initialTeams) {
             const blueIds = initialTeams.blue.map(p => p.id);
             const whiteIds = initialTeams.white.map(p => p.id);
             const allIds = [...blueIds, ...whiteIds];
 
             setSelectedPlayers(allIds);
+            setMatchDate(formatDateInputValue(new Date()));
 
             const initialData = {};
             blueIds.forEach(id => {
@@ -37,6 +41,8 @@ const MatchLogger = ({ players, onSave, onCancel, initialTeams, editingMatch }) 
             });
 
             setMatchData(initialData);
+        } else {
+            setMatchDate(formatDateInputValue(new Date()));
         }
     }, [initialTeams, editingMatch]);
 
@@ -56,6 +62,9 @@ const MatchLogger = ({ players, onSave, onCancel, initialTeams, editingMatch }) 
         });
         setBlueScore(b);
         setWhiteScore(w);
+        if (b !== w) {
+            setPkWinner(null);
+        }
     }, [matchData, blueOwnGoals, whiteOwnGoals]);
 
     const togglePlayer = (playerId) => {
@@ -84,9 +93,10 @@ const MatchLogger = ({ players, onSave, onCancel, initialTeams, editingMatch }) 
         let blueWin = blueScore > whiteScore ? 1 : (blueScore === whiteScore ? 0.5 : 0);
         let whiteWin = whiteScore > blueScore ? 1 : (whiteScore === blueScore ? 0.5 : 0);
 
-        if (blueScore === whiteScore && pkWinner) {
-            blueWin = pkWinner === 'blue' ? 1 : 0;
-            whiteWin = pkWinner === 'white' ? 1 : 0;
+        const effectivePkWinner = blueScore === whiteScore ? pkWinner : null;
+        if (effectivePkWinner) {
+            blueWin = effectivePkWinner === 'blue' ? 1 : 0;
+            whiteWin = effectivePkWinner === 'white' ? 1 : 0;
         }
 
         const blueClean = whiteScore === 0;
@@ -104,14 +114,50 @@ const MatchLogger = ({ players, onSave, onCancel, initialTeams, editingMatch }) 
                 cleanSheet: isBlue ? blueClean : whiteClean
             };
         });
-        onSave(finalData, { motm, blueOwnGoals, whiteOwnGoals, pkWinner, teamLabels });
+        const existingDate = editingMatch ? getMatchDate(editingMatch) : null;
+        const resolvedDate = parseDateInputValue(matchDate, existingDate);
+        onSave(finalData, {
+            motm,
+            blueOwnGoals,
+            whiteOwnGoals,
+            pkWinner: effectivePkWinner,
+            teamLabels,
+            matchDate: resolvedDate
+        });
     };
+
+    const previewDate = parseDateInputValue(matchDate);
+    const previewDateLabel = previewDate
+        ? previewDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+        : '';
 
     return (
         <div className="bg-slate-800/90 rounded-2xl p-4 sm:p-6 shadow-2xl border border-slate-700/80">
             <h2 className="text-xl sm:text-2xl font-bold text-white mb-4 flex items-center gap-2">
                 <Activity className="text-green-400" size={22} /> {editingMatch ? 'Edit Match' : 'Log Match Result'}
             </h2>
+
+            {/* Match Date Picker */}
+            <div className="mb-5 bg-slate-900/70 p-3.5 rounded-xl border border-slate-700/80">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <label htmlFor="match-logger-date" className="text-slate-300 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+                        <Calendar size={14} className="text-blue-400" /> Match Date
+                    </label>
+                    {previewDateLabel && (
+                        <span className="text-xs font-bold text-cyan-400">
+                            {previewDateLabel}
+                        </span>
+                    )}
+                </div>
+                <input
+                    id="match-logger-date"
+                    type="date"
+                    value={matchDate}
+                    onChange={(e) => setMatchDate(e.target.value)}
+                    required
+                    className="w-full sm:w-auto bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700 focus:border-blue-500 outline-none text-sm font-mono"
+                />
+            </div>
 
             <div className="mb-5">
                 <label className="block text-slate-400 text-xs font-bold mb-2 uppercase tracking-wider">
@@ -253,14 +299,14 @@ const MatchLogger = ({ players, onSave, onCancel, initialTeams, editingMatch }) 
                             onClick={() => setPkWinner('blue')}
                             className={`flex-1 py-3 rounded-lg font-bold border-2 transition-all ${pkWinner === 'blue' ? 'bg-blue-600 text-white border-blue-400 shadow-[0_0_15px_rgba(59,130,246,0.5)]' : 'bg-slate-800 text-blue-400 border-blue-500/30 hover:border-blue-500/50'}`}
                         >
-                            Blue
+                            {teamLabels.blue}
                         </button>
                         <button 
                             type="button"
                             onClick={() => setPkWinner('white')}
                             className={`flex-1 py-3 rounded-lg font-bold border-2 transition-all ${pkWinner === 'white' ? 'bg-slate-200 text-slate-900 border-white shadow-[0_0_15px_rgba(255,255,255,0.5)]' : 'bg-slate-800 text-slate-300 border-white/30 hover:border-white/50'}`}
                         >
-                            White
+                            {teamLabels.white}
                         </button>
                     </div>
                 </div>

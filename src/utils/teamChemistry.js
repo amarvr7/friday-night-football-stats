@@ -33,11 +33,24 @@ const buildPairHistory = (matches = []) => {
             const roster = byTeam[teamKey];
             if (roster.length < 2) return;
 
-            // Did this team win the match?
+            // Credit wins consistently with match stats: 1 for regulation/PK win, 0.5 for draw, 0 for loss.
             const sample = roster[0].stats;
             const goalsFor = Math.max(0, safeNum(sample.goalsFor));
             const goalsAgainst = Math.max(0, safeNum(sample.goalsAgainst));
-            const didWin = goalsFor > goalsAgainst;
+            let winCredit;
+            if (sample.win !== undefined && sample.win !== null && Number.isFinite(Number(sample.win))) {
+                winCredit = Math.max(0, Math.min(1, Number(sample.win)));
+            } else if (goalsFor > goalsAgainst) {
+                winCredit = 1;
+            } else if (goalsFor === goalsAgainst) {
+                if (match.pkWinner) {
+                    winCredit = match.pkWinner === teamKey ? 1 : 0;
+                } else {
+                    winCredit = 0.5;
+                }
+            } else {
+                winCredit = 0;
+            }
 
             for (let i = 0; i < roster.length; i += 1) {
                 for (let j = i + 1; j < roster.length; j += 1) {
@@ -50,7 +63,7 @@ const buildPairHistory = (matches = []) => {
                         goalContrib: 0
                     };
                     entry.games += 1;
-                    if (didWin) entry.wins += 1;
+                    entry.wins += winCredit;
                     entry.goalContrib +=
                         Math.max(0, safeNum(a.stats.goals)) +
                         Math.max(0, safeNum(a.stats.assists)) +

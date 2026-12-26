@@ -94,4 +94,33 @@ describe('Team Chemistry Engine', () => {
         expect(getChemistryLabel(52)).toBe('Balanced');
         expect(getChemistryLabel(40)).toBe('Cold');
     });
+
+    it('credits penalty shootout wins and draws accurately instead of treating them as losses', () => {
+        const pkWinMatches = Array.from({ length: 5 }).map((_, i) => ({
+            id: `pk_${i}`,
+            date: { seconds: BASE_SECONDS + i * ONE_DAY },
+            pkWinner: 'blue',
+            stats: {
+                p1: { team: 'blue', goalsFor: 2, goalsAgainst: 2, win: 1, goals: 1, assists: 0 },
+                p2: { team: 'blue', goalsFor: 2, goalsAgainst: 2, win: 1, goals: 0, assists: 1 },
+                p3: { team: 'white', goalsFor: 2, goalsAgainst: 2, win: 0, goals: 1, assists: 0 },
+                p4: { team: 'white', goalsFor: 2, goalsAgainst: 2, win: 0, goals: 0, assists: 1 }
+            }
+        }));
+        const drawMatches = Array.from({ length: 5 }).map((_, i) => ({
+            id: `draw_${i}`,
+            date: { seconds: BASE_SECONDS + i * ONE_DAY },
+            stats: {
+                p1: { team: 'blue', goalsFor: 2, goalsAgainst: 2, win: 0.5, goals: 0, assists: 0 },
+                p2: { team: 'blue', goalsFor: 2, goalsAgainst: 2, win: 0.5, goals: 0, assists: 0 }
+            }
+        }));
+
+        const pkWinners = calculateTeamChemistry([amar, nico], pkWinMatches).score;
+        const pkLosers = calculateTeamChemistry([cam, { id: 'p4', name: 'Weylu' }], pkWinMatches).score;
+        const drawers = calculateTeamChemistry([amar, nico], drawMatches).score;
+
+        expect(pkWinners).toBeGreaterThan(drawers);
+        expect(drawers).toBeGreaterThan(pkLosers);
+    });
 });

@@ -5,6 +5,7 @@ import {
     getLastFiveForm,
     safeNum
 } from './statsEngine';
+import { getMatchDate, isSameCalendarDay } from './matchHelpers';
 
 export const mapRating = (val) => {
     if (!val) return 60;
@@ -12,19 +13,121 @@ export const mapRating = (val) => {
     return Math.min(Math.round(base + (val > 4.5 ? 4 : 0)), 99);
 };
 
-// Helper to determine if a match belongs to the 2026 season
-export const isMatchIn2026 = (m) => {
+export const BASE_SEASONS = ['2026', '2027'];
+
+// Determine which season year (e.g. '2026', '2027') a match belongs to based on its date
+export const getMatchSeason = (m, now = new Date()) => {
+    if (!m) return null;
+    const date = getMatchDate(m);
+    if (date) {
+        return String(date.getFullYear());
+    }
+    if (m.season && /^\d{4}$/.test(String(m.season))) {
+        return String(m.season);
+    }
+    // Newly created match with pending serverTimestamp() belongs to current calendar year
+    const fallbackYear = now instanceof Date && !isNaN(now.getTime()) ? now.getFullYear() : new Date().getFullYear();
+    return String(Math.max(2026, fallbackYear));
+};
+
+// Check whether a match belongs to a specific season ('all' or a 4-digit year string like '2026' / '2027')
+export const isMatchInSeason = (m, season = 'all') => {
     if (!m) return false;
-    // Newly created match with pending serverTimestamp() belongs to current (2026) season
-    if (!m.date) return true;
-    if (typeof m.date.seconds === 'number') {
-        return new Date(m.date.seconds * 1000).getFullYear() === 2026;
+    if (!season || season === 'all') return true;
+    return getMatchSeason(m) === String(season);
+};
+
+// Backwards-compatible alias
+export const isMatchIn2026 = (m) => isMatchInSeason(m, '2026');
+
+// Return the Firestore property name for manual adjustments for a given year (e.g. 'season2026', 'season2027')
+export const getSeasonFieldName = (season) => `season${String(season)}`;
+
+// Read manual adjustments stored on a player doc for a single season year
+export const getSeasonManualStats = (player, season) => {
+    if (!player || typeof player !== 'object' || !season || season === 'all') {
+        return {};
     }
-    if (typeof m.date.toDate === 'function') {
-        return m.date.toDate().getFullYear() === 2026;
+    const fieldName = getSeasonFieldName(season);
+    const data = player[fieldName];
+    return data && typeof data === 'object' ? data : {};
+};
+
+// Sum manual adjustments across all seasonYYYY maps on a player doc (season2026, season2027, ...)
+export const getAllManualSeasonStats = (player) => {
+    const totals = {
+        gamesPlayed: 0,
+        goals: 0,
+        wins: 0,
+        assists: 0,
+        cleanSheets: 0,
+        goalsFor: 0,
+        goalsAgainst: 0,
+        motms: 0,
+        ownGoals: 0,
+        hatTricks: 0
+    };
+    if (!player || typeof player !== 'object') return totals;
+
+    Object.keys(player).forEach(key => {
+        if (!/^season\d{4}$/.test(key)) return;
+        const s = player[key];
+        if (!s || typeof s !== 'object') return;
+        totals.gamesPlayed += safeNum(s.games);
+        totals.goals += safeNum(s.goals);
+        totals.wins += safeNum(s.wins);
+        totals.assists += safeNum(s.assists);
+        totals.cleanSheets += safeNum(s.cleanSheets);
+        totals.goalsFor += safeNum(s.goalsFor);
+        totals.goalsAgainst += safeNum(s.goalsAgainst);
+        totals.motms += safeNum(s.motms);
+        totals.ownGoals += safeNum(s.ownGoals);
+        totals.hatTricks += safeNum(s.hatTricks);
+    });
+
+    return totals;
+};
+
+// Collect all available season years (always includes 2026 & 2027, plus any newer years found in data)
+export const getAvailableSeasons = (matches = [], players = [], now = new Date()) => {
+    const years = new Set(BASE_SEASONS);
+    const currentYear = now instanceof Date && !isNaN(now.getTime()) ? now.getFullYear() : new Date().getFullYear();
+    if (currentYear >= 2026) {
+        years.add(String(currentYear));
     }
-    const parsed = new Date(m.date);
-    return !isNaN(parsed.getTime()) ? parsed.getFullYear() === 2026 : true;
+
+    (matches || []).forEach(m => {
+        const y = getMatchSeason(m, now);
+        if (y && Number(y) >= 2026) years.add(y);
+    });
+
+    (players || []).forEach(p => {
+        if (!p || typeof p !== 'object') return;
+        Object.keys(p).forEach(key => {
+            const match = /^season(\d{4})$/.exec(key);
+            if (match && Number(match[1]) >= 2026) {
+                years.add(match[1]);
+            }
+        });
+    });
+
+    return Array.from(years).sort((a, b) => Number(a) - Number(b));
+};
+
+// Default active season: stays on '2026' until a match is logged in 2027 (or later),
+// then automatically defaults to the newest year with at least one tracked match.
+export const getDefaultSeason = (matches = []) => {
+    const cleanMatches = deduplicateMatches(matches);
+    let latestSeasonYear = 2026;
+
+    cleanMatches.forEach(m => {
+        const y = Number(getMatchSeason(m));
+        if (Number.isFinite(y) && y > latestSeasonYear) {
+            latestSeasonYear = y;
+        }
+    });
+
+    return String(latestSeasonYear);
 };
 
 // Retrieve pre-2026 historical baseline for a player, reconciling any top-level legacy edits
@@ -61,12 +164,16 @@ export const getPlayerHistoricalBaseline = (player, allMatchStats = null) => {
 
     // If top-level player fields were manually incremented via All-Time Quick Stats or Legacy Importer
     // without updating player.historical, recover the difference so no tracked stats are lost.
+    // Subtract all manual seasonYYYY adjustments too, since those also increment top-level fields
+    // and are added separately in getPlayerStats — preventing double-counting.
     if (!player.historical && allMatchStats) {
+        const manualSeasons = getAllManualSeasonStats(player);
         const fields = ['gamesPlayed', 'goals', 'wins', 'assists', 'cleanSheets', 'goalsFor', 'goalsAgainst', 'motms', 'ownGoals'];
         fields.forEach(f => {
             const topLevelVal = typeof player[f] === 'number' && Number.isFinite(player[f]) ? player[f] : 0;
             const matchVal = safeNum(allMatchStats[f]);
-            const impliedBaseline = Math.max(0, topLevelVal - matchVal);
+            const manualSeasonVal = safeNum(manualSeasons[f]);
+            const impliedBaseline = Math.max(0, topLevelVal - matchVal - manualSeasonVal);
             if (impliedBaseline > base[f]) {
                 base[f] = impliedBaseline;
             }
@@ -76,7 +183,7 @@ export const getPlayerHistoricalBaseline = (player, allMatchStats = null) => {
     return base;
 };
 
-// Calculate unified, accurate stats for a player for a given season ('all' or '2026')
+// Calculate unified, accurate stats for a player for a given season ('all', '2026', '2027', ...)
 export const getPlayerStats = (player, matches = [], season = 'all', customWeights = {}) => {
     if (!player || typeof player !== 'object') {
         return {
@@ -103,31 +210,50 @@ export const getPlayerStats = (player, matches = [], season = 'all', customWeigh
         };
     }
 
-    const is2026 = season === '2026';
+    const isSpecificSeason = Boolean(season && season !== 'all');
     const cleanMatches = deduplicateMatches(matches);
 
-    // Filter matches
-    const relevantMatches = is2026
-        ? cleanMatches.filter(isMatchIn2026)
+    // Filter matches to the requested season (or keep all for career totals)
+    const relevantMatches = isSpecificSeason
+        ? cleanMatches.filter(m => isMatchInSeason(m, season))
         : cleanMatches;
 
     const matchStats = calculateStatsFromMatches(player, relevantMatches, customWeights);
-    const allMatchStats = is2026 ? null : matchStats;
-    const s2026 = player.season2026 || {};
-    const baseline = is2026 
-        ? { gamesPlayed: 0, goals: 0, wins: 0, assists: 0, cleanSheets: 0, goalsFor: 0, goalsAgainst: 0, motms: 0, ownGoals: 0, hatTricks: 0 } 
+    const allMatchStats = isSpecificSeason ? null : matchStats;
+
+    let manualStats;
+    if (isSpecificSeason) {
+        const s = getSeasonManualStats(player, season);
+        manualStats = {
+            gamesPlayed: safeNum(s.games),
+            goals: safeNum(s.goals),
+            wins: safeNum(s.wins),
+            assists: safeNum(s.assists),
+            cleanSheets: safeNum(s.cleanSheets),
+            goalsFor: safeNum(s.goalsFor),
+            goalsAgainst: safeNum(s.goalsAgainst),
+            motms: safeNum(s.motms),
+            ownGoals: safeNum(s.ownGoals),
+            hatTricks: safeNum(s.hatTricks)
+        };
+    } else {
+        manualStats = getAllManualSeasonStats(player);
+    }
+
+    const baseline = isSpecificSeason
+        ? { gamesPlayed: 0, goals: 0, wins: 0, assists: 0, cleanSheets: 0, goalsFor: 0, goalsAgainst: 0, motms: 0, ownGoals: 0, hatTricks: 0 }
         : getPlayerHistoricalBaseline(player, allMatchStats);
 
-    const goals = Math.max(0, baseline.goals + matchStats.goals + safeNum(s2026.goals));
-    const wins = Math.max(0, baseline.wins + matchStats.wins + safeNum(s2026.wins));
-    const gamesPlayed = Math.max(0, baseline.gamesPlayed + matchStats.gamesPlayed + safeNum(s2026.games));
-    const assists = Math.max(0, baseline.assists + matchStats.assists + safeNum(s2026.assists));
-    const cleanSheets = Math.max(0, baseline.cleanSheets + matchStats.cleanSheets + safeNum(s2026.cleanSheets));
-    const goalsFor = Math.max(0, baseline.goalsFor + matchStats.goalsFor + safeNum(s2026.goalsFor));
-    const goalsAgainst = Math.max(0, baseline.goalsAgainst + matchStats.goalsAgainst + safeNum(s2026.goalsAgainst));
-    const motms = Math.max(0, baseline.motms + (matchStats.motms || 0) + safeNum(s2026.motms));
-    const ownGoals = Math.max(0, (baseline.ownGoals || 0) + (matchStats.ownGoals || 0) + safeNum(s2026.ownGoals));
-    const hatTricks = Math.max(0, (baseline.hatTricks || 0) + (matchStats.hatTricks || 0) + safeNum(s2026.hatTricks));
+    const goals = Math.max(0, baseline.goals + matchStats.goals + manualStats.goals);
+    const wins = Math.max(0, baseline.wins + matchStats.wins + manualStats.wins);
+    const gamesPlayed = Math.max(0, baseline.gamesPlayed + matchStats.gamesPlayed + manualStats.gamesPlayed);
+    const assists = Math.max(0, baseline.assists + matchStats.assists + manualStats.assists);
+    const cleanSheets = Math.max(0, baseline.cleanSheets + matchStats.cleanSheets + manualStats.cleanSheets);
+    const goalsFor = Math.max(0, baseline.goalsFor + matchStats.goalsFor + manualStats.goalsFor);
+    const goalsAgainst = Math.max(0, baseline.goalsAgainst + matchStats.goalsAgainst + manualStats.goalsAgainst);
+    const motms = Math.max(0, baseline.motms + (matchStats.motms || 0) + manualStats.motms);
+    const ownGoals = Math.max(0, (baseline.ownGoals || 0) + (matchStats.ownGoals || 0) + manualStats.ownGoals);
+    const hatTricks = Math.max(0, (baseline.hatTricks || 0) + (matchStats.hatTricks || 0) + manualStats.hatTricks);
 
     const goalContrib = goals + assists;
     const winRate = gamesPlayed > 0 ? Math.min(100, Math.max(0, (wins / gamesPlayed) * 100)) : 0;
@@ -323,31 +449,38 @@ export const calculateStreaks = (player, matches) => {
 
     let formScore = 0;
 
-    // Calculate Weeks Since Last Played
-    if (playerMatches.length > 0 && playerMatches[0].date) {
-        // Find most recent overall match date
+    // Calculate Weeks Since Last Played using normalized match dates
+    if (playerMatches.length > 0) {
         const mostRecentMatch = sortedMatches[0];
-        if (mostRecentMatch && mostRecentMatch.date) {
-            const lastMatchDate = new Date(playerMatches[0].date.seconds * 1000);
-            const currentMatchDate = new Date(mostRecentMatch.date.seconds * 1000);
-            const diffTime = Math.abs(currentMatchDate - lastMatchDate);
+        const lastMatchDate = getMatchDate(playerMatches[0]);
+        const currentMatchDate = getMatchDate(mostRecentMatch);
+        if (lastMatchDate && currentMatchDate) {
+            const diffTime = Math.abs(currentMatchDate.getTime() - lastMatchDate.getTime());
             weeksSinceLastPlayed = Math.floor(diffTime / (1000 * 60 * 60 * 24 * 7));
         }
-    } else if (sortedMatches.length > 0 && sortedMatches[0].date) {
-        // If they never played but there are matches, calculate weeks since most recent overall match
-        // Or could be treated as inactive since beginning.
-        // Let's find first match they could have played
-        weeksSinceLastPlayed = 99; // Arbitrary high number for never played
+    } else if (sortedMatches.length > 0 && getMatchDate(sortedMatches[0])) {
+        weeksSinceLastPlayed = 99; // Never played in tracked matches
     }
 
-    // Played Streak is how many sequential matches player played in prior to their last unplayed
-    // Let's iterate over sortedMatches (all matches) to find played streak
+    // Played Streak counts consecutive match nights (so on a Big Night with Game 1 & Game 2,
+    // playing either game keeps the streak alive).
+    const matchNights = [];
     for (let i = 0; i < sortedMatches.length; i++) {
         const m = sortedMatches[i];
-        if (m.stats && m.stats[player.id]) {
+        const lastNight = matchNights[matchNights.length - 1];
+        if (lastNight && isSameCalendarDay(lastNight[0], m)) {
+            lastNight.push(m);
+        } else {
+            matchNights.push([m]);
+        }
+    }
+
+    for (let i = 0; i < matchNights.length; i++) {
+        const playedOnNight = matchNights[i].some(m => m.stats && m.stats[player.id] && typeof m.stats[player.id] === 'object');
+        if (playedOnNight) {
             playedStreak++;
         } else {
-            break; // Stop at first non-played match
+            break;
         }
     }
 

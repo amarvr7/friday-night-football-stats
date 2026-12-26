@@ -10,8 +10,15 @@ import {
 import {
     getPlayerStats,
     calculateStatsFromMatches,
-    calculateStreaks
+    calculateStreaks,
+    getMatchSeason,
+    getAvailableSeasons,
+    getDefaultSeason
 } from '../helpers';
+import {
+    formatDateInputValue,
+    parseDateInputValue
+} from '../matchHelpers';
 
 describe('Statistical Calculations & Edge Cases (statsEngine & helpers)', () => {
     const samplePlayers = [
@@ -257,5 +264,152 @@ describe('Statistical Calculations & Edge Cases (statsEngine & helpers)', () => 
         // Clean Sheets: Amar has 2 CS in 2026
         expect(boards.cleanSheets[0].name).toBe('Amar');
         expect(boards.cleanSheets[0].cleanSheets).toBe(2);
+    });
+
+    test('does not double-count season2026 manual stats in All-Time when player.historical is missing', () => {
+        // Player doc without explicit historical object:
+        // Original pre-2026 legacy baseline: 10 GP, 5 G, 6 W
+        // Plus 1 logged match (m1): +1 GP, +2 G, +1 W
+        // Plus manual season2026 adjustment: +2 GP, +3 G, +2 W (also incremented top-level fields)
+        const legacyPlayer = {
+            id: 'p1',
+            name: 'UnseededLegacyPlayer',
+            gamesPlayed: 13,
+            goals: 10,
+            wins: 9,
+            assists: 2,
+            cleanSheets: 2,
+            season2026: { games: 2, goals: 3, wins: 2, assists: 1, cleanSheets: 1 }
+        };
+
+        const career = getPlayerStats(legacyPlayer, [sampleMatches[0]], 'all');
+        expect(career.gamesPlayed).toBe(13);
+        expect(career.goals).toBe(10);
+        expect(career.wins).toBe(9);
+        expect(career.assists).toBe(2);
+        expect(career.cleanSheets).toBe(2);
+
+        const season2026 = getPlayerStats(legacyPlayer, [sampleMatches[0]], '2026');
+        expect(season2026.gamesPlayed).toBe(3);
+        expect(season2026.goals).toBe(5);
+        expect(season2026.wins).toBe(3);
+    });
+
+    test('calculateStreaks handles Date/ISO match dates and counts Big Night as one match night for playedStreak', () => {
+        const week1 = new Date('2026-05-01T20:00:00Z');
+        const week2Game1 = new Date('2026-05-08T19:00:00Z');
+        const week2Game2 = new Date('2026-05-08T21:00:00Z');
+
+        const matchesWithMixedDates = [
+            {
+                id: 'w1',
+                date: week1.toISOString(),
+                stats: {
+                    p1: { team: 'blue', goals: 1, assists: 0, win: 1, cleanSheet: false, goalsFor: 2, goalsAgainst: 1 }
+                }
+            },
+            {
+                id: 'w2_g1',
+                date: week2Game1,
+                stats: {
+                    p1: { team: 'blue', goals: 2, assists: 0, win: 1, cleanSheet: true, goalsFor: 3, goalsAgainst: 0 }
+                }
+            },
+            {
+                id: 'w2_g2',
+                date: week2Game2,
+                stats: {
+                    // p1 did not play Game 2 on the same Big Night
+                    p2: { team: 'white', goals: 1, assists: 0, win: 1, cleanSheet: false, goalsFor: 2, goalsAgainst: 1 }
+                }
+            }
+        ];
+
+        const streaksP1 = calculateStreaks({ id: 'p1' }, matchesWithMixedDates);
+        expect(Number.isNaN(streaksP1.weeksSinceLastPlayed)).toBe(false);
+        expect(streaksP1.weeksSinceLastPlayed).toBe(0);
+        expect(streaksP1.playedStreak).toBe(2);
+        expect(streaksP1.winStreak).toBe(2);
+        expect(streaksP1.goalStreak).toBe(2);
+    });
+
+    test('formatDateInputValue and parseDateInputValue preserve local calendar dates without UTC day-shift bugs', () => {
+        // Jan 1, 2027 selected in date picker must stay Jan 1, 2027 in local time (never shift to Dec 31, 2026)
+        const now = new Date(2026, 11, 26, 14, 0, 0);
+        const jan1 = parseDateInputValue('2027-01-01', null, now);
+        expect(jan1.getFullYear()).toBe(2027);
+        expect(jan1.getMonth()).toBe(0);
+        expect(jan1.getDate()).toBe(1);
+        expect(jan1.getHours()).toBe(19);
+        expect(formatDateInputValue(jan1)).toBe('2027-01-01');
+
+        // Editing an existing match on the same calendar day preserves its exact original timestamp
+        const existing = new Date(2026, 11, 18, 20, 42, 15);
+        const sameDay = parseDateInputValue('2026-12-18', existing, now);
+        expect(sameDay.getTime()).toBe(existing.getTime());
+
+        // Moving an existing match to a new day preserves time-of-day
+        const moved = parseDateInputValue('2027-01-08', existing, now);
+        expect(moved.getFullYear()).toBe(2027);
+        expect(moved.getMonth()).toBe(0);
+        expect(moved.getDate()).toBe(8);
+        expect(moved.getHours()).toBe(20);
+        expect(moved.getMinutes()).toBe(42);
+
+        // Firestore timestamp-shaped match objects format cleanly to local YYYY-MM-DD
+        const firestoreMatch = { date: { seconds: Math.floor(existing.getTime() / 1000) } };
+        expect(formatDateInputValue(firestoreMatch)).toBe('2026-12-18');
+    });
+
+    test('automatically tags Jan 1, 2027 matches as 2027, switches defaultSeason to 2027, and isolates 2026 vs 2027 stats cleanly', () => {
+        // Before any 2027 match exists, defaultSeason stays 2026 while 2027 is available
+        expect(getDefaultSeason(sampleMatches)).toBe('2026');
+        expect(getAvailableSeasons(sampleMatches, samplePlayers)).toEqual(['2026', '2027']);
+
+        // Add a match on Jan 1, 2027 (local time)
+        const jan1_2027 = parseDateInputValue('2027-01-01', null, new Date(2026, 11, 26, 12, 0, 0));
+        const match2027 = {
+            id: 'm_2027_1',
+            date: { seconds: Math.floor(jan1_2027.getTime() / 1000) },
+            motm: 'p2',
+            stats: {
+                p1: { team: 'blue', goals: 1, assists: 0, win: 0, cleanSheet: false, goalsFor: 1, goalsAgainst: 3, ownGoals: 0 },
+                p2: { team: 'white', goals: 3, assists: 1, win: 1, cleanSheet: false, goalsFor: 3, goalsAgainst: 1, ownGoals: 0 }
+            }
+        };
+
+        expect(getMatchSeason(match2027)).toBe('2027');
+
+        const allMatches = [...sampleMatches, match2027];
+        // Once a 2027 game exists, defaultSeason automatically becomes '2027'
+        expect(getDefaultSeason(allMatches)).toBe('2027');
+
+        const playerWithBothSeasons = {
+            ...samplePlayers[0],
+            season2027: { games: 1, goals: 2, wins: 1, assists: 1, cleanSheets: 0 }
+        };
+
+        // 2026 stays completely untouched by 2027 matches or season2027 adjustments
+        const stats2026 = getPlayerStats(playerWithBothSeasons, allMatches, '2026');
+        expect(stats2026.gamesPlayed).toBe(4);
+        expect(stats2026.goals).toBe(6);
+
+        // 2027 includes only the 2027 match + season2027 manual adjustment
+        const stats2027 = getPlayerStats(playerWithBothSeasons, allMatches, '2027');
+        expect(stats2027.gamesPlayed).toBe(2);
+        expect(stats2027.goals).toBe(3);
+        expect(stats2027.assists).toBe(1);
+        expect(stats2027.wins).toBe(1);
+
+        // All-Time combines historical + 2026 + 2027 accurately
+        const statsAll = getPlayerStats(playerWithBothSeasons, allMatches, 'all');
+        expect(statsAll.gamesPlayed).toBe(106); // 100 hist + 3 matches + 2 s2026 + 1 s2027
+        expect(statsAll.goals).toBe(59);        // 50 hist + 4 matches + 3 s2026 + 2 s2027
+
+        // Leaderboards for 2027 rank JT #1 in Golden Boot from tracked 2027 match (3G) vs Amar (3G: 1 match + 2 manual)
+        const boards2027 = getPremierLeagueLeaderboards([playerWithBothSeasons, samplePlayers[1]], allMatches, '2027', DEFAULT_RATING_WEIGHTS, getPlayerStats);
+        expect(boards2027.goldenBoot[0].name).toBe('JT'); // Tiebreaker: 3.0 G/App > 1.5 G/App
+        expect(boards2027.goldenBoot[0].goals).toBe(3);
+        expect(boards2027.goldenBoot[1].name).toBe('Amar');
     });
 });

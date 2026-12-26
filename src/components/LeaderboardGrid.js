@@ -1,6 +1,8 @@
 import React, { useMemo } from 'react';
 import { ArrowRight, Trophy, Target, Zap, Percent, Sparkles, Shield, Flame, Activity, Award } from 'lucide-react';
-import { getPlayerStats, isMatchIn2026 } from '../utils/helpers';
+import { getPlayerStats } from '../utils/helpers';
+import { filterMatchesBySeason } from '../utils/matchHelpers';
+import { getPremierLeagueLeaderboards } from '../utils/statsEngine';
 
 // Map icon string to Component
 const getIcon = (id, size = 16) => {
@@ -30,14 +32,19 @@ const LeaderboardGrid = ({
     onNavigateToFullList 
 }) => {
     
-    // 1. Filter matches based on the selected year
-    const filteredMatches = useMemo(() => {
-        if (!matches) return [];
-        if (filterYear === 'all') return matches;
-        return matches.filter(isMatchIn2026);
-    }, [matches, filterYear]);
+    // 1. Filter matches based on the selected year (deduplicated)
+    const filteredMatches = useMemo(
+        () => filterMatchesBySeason(matches || [], filterYear),
+        [matches, filterYear]
+    );
 
-    // 2. Pre-process stats for all players
+    // 2. Shared Premier League leaderboards (same tie-breakers as Dashboard)
+    const plLeaderboards = useMemo(
+        () => getPremierLeagueLeaderboards(players, matches, filterYear, ratingWeights, getPlayerStats),
+        [players, matches, filterYear, ratingWeights]
+    );
+
+    // 3. Pre-process stats for all players for secondary categories
     const playersData = useMemo(() => {
         return players.map(p => {
             const stats = getPlayerStats(p, matches, filterYear, ratingWeights);
@@ -75,25 +82,49 @@ const LeaderboardGrid = ({
     return (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5 p-3 sm:p-4">
             {categories.map(cat => {
-                let dataset = playersData.filter(p => p.gamesPlayed > 0);
+                let topPlayers = [];
 
-                // Rate-based or Defense-based metrics get a minimum match filter to prevent outliers
-                if (cat.id === 'goalsPerGame' || cat.id === 'assistsPerGame' || cat.id === 'winRate' || cat.id === 'goalsAgainst') {
-                    const totalMatches = filteredMatches.length;
-                    const minMatches = filterYear === '2026' ? (totalMatches < 4 ? 1 : 3) : 5;
-                    dataset = dataset.filter(p => p.gamesPlayed >= minMatches);
+                if (cat.id === 'goals') {
+                    topPlayers = plLeaderboards.goldenBoot.slice(0, 5);
+                } else if (cat.id === 'assists') {
+                    topPlayers = plLeaderboards.playmaker.slice(0, 5);
+                } else if (cat.id === 'wins') {
+                    topPlayers = plLeaderboards.mostWins.slice(0, 5);
+                } else if (cat.id === 'cleanSheets') {
+                    topPlayers = plLeaderboards.cleanSheets.slice(0, 5);
                 } else if (cat.id === 'avgMatchRating') {
-                    dataset = dataset.filter(p => (p.trackedMatchesPlayed || 0) > 0 && (p.avgMatchRating || 0) > 0);
-                }
+                    topPlayers = plLeaderboards.matchRating.slice(0, 5);
+                } else {
+                    const totalMatches = filteredMatches.length;
+                    const minMatches = filterYear !== 'all' ? (totalMatches < 4 ? 1 : 3) : 5;
+                    let dataset = playersData.filter(p => p.gamesPlayed > 0);
 
-                const topPlayers = [...dataset].sort((a, b) => {
-                    const valA = a[cat.sortField] || 0;
-                    const valB = b[cat.sortField] || 0;
-                    if (cat.ascending) {
-                        return valA - valB; // Ascending (GA - fewer conceded is better)
+                    if (cat.id === 'goalsAgainst') {
+                        // Only include players with tracked matches so untracked legacy players with 0 GA don't rank #1
+                        const trackedMin = Math.min(minMatches, Math.max(1, totalMatches));
+                        dataset = dataset.filter(p => (p.trackedMatchesPlayed || 0) >= trackedMin);
+                    } else if (cat.id === 'goalsPerGame' || cat.id === 'assistsPerGame' || cat.id === 'winRate') {
+                        dataset = dataset.filter(p => p.gamesPlayed >= minMatches);
+                    } else if (cat.id === 'goalContrib' || cat.id === 'motms' || cat.id === 'goalsFor') {
+                        dataset = dataset.filter(p => (p[cat.sortField] || 0) > 0);
                     }
-                    return valB - valA; // Descending
-                }).slice(0, 5);
+
+                    topPlayers = [...dataset].sort((a, b) => {
+                        const valA = a[cat.sortField] || 0;
+                        const valB = b[cat.sortField] || 0;
+                        if (valA !== valB) {
+                            return cat.ascending ? valA - valB : valB - valA;
+                        }
+                        if (cat.id === 'goalsAgainst') {
+                            const gaPerAppA = a.trackedMatchesPlayed > 0 ? a.goalsAgainst / a.trackedMatchesPlayed : Infinity;
+                            const gaPerAppB = b.trackedMatchesPlayed > 0 ? b.goalsAgainst / b.trackedMatchesPlayed : Infinity;
+                            if (gaPerAppA !== gaPerAppB) return gaPerAppA - gaPerAppB;
+                            return (b.cleanSheets || 0) - (a.cleanSheets || 0);
+                        }
+                        if (b.goalContrib !== a.goalContrib) return (b.goalContrib || 0) - (a.goalContrib || 0);
+                        return (a.gamesPlayed || 0) - (b.gamesPlayed || 0);
+                    }).slice(0, 5);
+                }
 
                 return (
                     <div 
@@ -114,7 +145,7 @@ const LeaderboardGrid = ({
                                         {cat.label}
                                     </h3>
                                     <span className="text-[9px] sm:text-[10px] text-slate-500 font-bold uppercase tracking-widest block">
-                                        {filterYear === '2026' ? '2026 Season' : 'All-Time'}
+                                        {filterYear !== 'all' ? `${filterYear} Season` : 'All-Time'}
                                     </span>
                                 </div>
                             </div>

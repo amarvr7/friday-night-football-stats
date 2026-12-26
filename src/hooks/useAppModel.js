@@ -7,7 +7,7 @@ import {
     orderBy
 } from 'firebase/firestore';
 import { db, PROJECT_ID, COLLECTIONS } from '../services/firebase';
-import { calculateOverall, calculateStreaks, getPlayerStats } from '../utils/helpers';
+import { calculateOverall, calculateStreaks, getPlayerStats, getAvailableSeasons, getDefaultSeason } from '../utils/helpers';
 import { DEFAULT_RATING_WEIGHTS, deduplicateMatches } from '../utils/statsEngine';
 
 export default function useAppModel(user, loggedIn) {
@@ -86,6 +86,16 @@ export default function useAppModel(user, loggedIn) {
         return streaks;
     }, [players, matches]);
 
+    const availableSeasons = useMemo(
+        () => getAvailableSeasons(matches, players),
+        [matches, players]
+    );
+
+    const defaultSeason = useMemo(
+        () => getDefaultSeason(matches),
+        [matches]
+    );
+
     return {
         players,
         matches,
@@ -94,6 +104,8 @@ export default function useAppModel(user, loggedIn) {
         ratingWeights,
         loading,
         sortedPlayers,
-        playerStreaks
+        playerStreaks,
+        availableSeasons,
+        defaultSeason
     };
 }

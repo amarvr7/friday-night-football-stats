@@ -5,6 +5,7 @@ import {
   updateDoc,
   doc,
   serverTimestamp,
+  Timestamp,
   writeBatch,
   deleteDoc,
   increment
@@ -18,7 +19,8 @@ import {
 } from 'lucide-react';
 
 import { db, PROJECT_ID, COLLECTIONS } from './services/firebase';
-import { compressImage, getPlayerStats, getPlayerHistoricalBaseline, calculateStatsFromMatches } from './utils/helpers';
+import { compressImage, getPlayerStats, getPlayerHistoricalBaseline, calculateStatsFromMatches, getSeasonFieldName } from './utils/helpers';
+import { getMatchDate } from './utils/matchHelpers';
 import { computeMatchFingerprint } from './utils/statsEngine';
 import {
   buildVerifiedMatchPayload,
@@ -44,20 +46,22 @@ import LegacyImporter from './components/LegacyImporter';
 import TeamGenerator from './components/TeamGenerator';
 import ModernPlayerProfile from './components/ModernPlayerProfile';
 import RecordsView from './components/RecordsView';
+import SeasonWrappedModal from './components/SeasonWrappedModal';
 
 // --- Main Application ---
 export default function FridayNightFUT() {
   const { user, authStatus, login, logout, loading: authLoading } = useAuth();
-  const { players, matches, checkins, upcomingTeams, ratingWeights, loading: dataLoading, sortedPlayers, playerStreaks } = useAppModel(user, authStatus.loggedIn);
+  const { players, matches, checkins, upcomingTeams, ratingWeights, loading: dataLoading, sortedPlayers, playerStreaks, availableSeasons, defaultSeason } = useAppModel(user, authStatus.loggedIn);
 
   const [view, setView] = useState('dashboard');
   const [showImporter, setShowImporter] = useState(false);
   const [selectedPlayerForEdit, setSelectedPlayerForEdit] = useState(null);
-  const [selectedPlayerSeason, setSelectedPlayerSeason] = useState('2026');
+  const [selectedPlayerSeason, setSelectedPlayerSeason] = useState(defaultSeason);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [matchSetup, setMatchSetup] = useState(null); // Pre-filled match data from Team Generator
   const [editingMatch, setEditingMatch] = useState(null); // State for editing an existing match
   const [showGamePicker, setShowGamePicker] = useState(false); // Big Night: choose Game 1 or Game 2
+  const [wrappedSeason, setWrappedSeason] = useState(null); // Non-null opens Season Wrapped modal
   const [statsNavRequest, setStatsNavRequest] = useState(null); // Deep-link into a Stats Hub tab
   const [generatingMatchId, setGeneratingMatchId] = useState(null);
   const [reportErrors, setReportErrors] = useState({});
@@ -136,9 +140,18 @@ export default function FridayNightFUT() {
   };
 
   const handleSaveMatch = async (matchData, matchInfo = {}) => {
+    const resolvedDate = matchInfo.matchDate instanceof Date && !isNaN(matchInfo.matchDate.getTime())
+      ? matchInfo.matchDate
+      : null;
+
     if (editingMatch) {
+      const effectiveDate = resolvedDate || getMatchDate(editingMatch) || new Date();
+      const matchSeason = String(effectiveDate.getFullYear());
+      const dateUpdate = resolvedDate ? { date: Timestamp.fromDate(resolvedDate) } : {};
       const updatedMatchDoc = {
         ...editingMatch,
+        ...dateUpdate,
+        season: matchSeason,
         stats: matchData,
         motm: matchInfo.motm || null,
         pkWinner: matchInfo.pkWinner || null,
@@ -154,6 +167,8 @@ export default function FridayNightFUT() {
 
       const matchRef = doc(db, 'artifacts', PROJECT_ID, 'public', 'data', COLLECTIONS.MATCHES, editingMatch.id);
       await updateDoc(matchRef, {
+        ...dateUpdate,
+        season: matchSeason,
         stats: matchData,
         motm: matchInfo.motm || null,
         pkWinner: matchInfo.pkWinner || null,
@@ -199,8 +214,11 @@ export default function FridayNightFUT() {
         triggerMatchReportGeneration(updatedMatchDoc, true);
       }
     } else {
+      const effectiveDate = resolvedDate || new Date();
+      const matchSeason = String(effectiveDate.getFullYear());
       const newMatchPayload = {
-        date: serverTimestamp(),
+        date: resolvedDate ? Timestamp.fromDate(resolvedDate) : serverTimestamp(),
+        season: matchSeason,
         stats: matchData,
         createdBy: user.uid,
         motm: matchInfo.motm || null,
@@ -213,6 +231,7 @@ export default function FridayNightFUT() {
 
       const addedRef = await addDoc(collection(db, 'artifacts', PROJECT_ID, 'public', 'data', COLLECTIONS.MATCHES), newMatchPayload);
 
+      const batch = writeBatch(db);
       const playerIds = Object.keys(matchData);
       for (const pid of playerIds) {
         const stats = matchData[pid];
@@ -220,7 +239,7 @@ export default function FridayNightFUT() {
         if (player) {
           const isMotm = matchInfo.motm === pid;
           const playerRef = doc(db, 'artifacts', PROJECT_ID, 'public', 'data', COLLECTIONS.PLAYERS, pid);
-          await updateDoc(playerRef, {
+          batch.update(playerRef, {
             goals: (player.goals || 0) + (stats.goals || 0),
             assists: (player.assists || 0) + (stats.assists || 0),
             wins: (player.wins || 0) + (stats.win || 0),
@@ -233,6 +252,7 @@ export default function FridayNightFUT() {
           });
         }
       }
+      await batch.commit();
 
       setView('dashboard');
 
@@ -240,7 +260,7 @@ export default function FridayNightFUT() {
       triggerMatchReportGeneration({
         id: addedRef.id,
         ...newMatchPayload,
-        date: new Date()
+        date: resolvedDate || new Date()
       }, false);
     }
   };
@@ -349,9 +369,9 @@ export default function FridayNightFUT() {
 
     try {
       const updates = {};
-      if (targetSeason === '2026') {
-        const s2026Field = statName === 'gamesPlayed' ? 'games' : statName;
-        updates[`season2026.${s2026Field}`] = increment(change);
+      if (targetSeason && targetSeason !== 'all') {
+        const seasonField = statName === 'gamesPlayed' ? 'games' : statName;
+        updates[`${getSeasonFieldName(targetSeason)}.${seasonField}`] = increment(change);
         updates[statName] = increment(change);
       } else {
         const allMatchStats = calculateStatsFromMatches(activePlayerForModal, matches);
@@ -446,9 +466,12 @@ export default function FridayNightFUT() {
           checkins={checkins}
           matches={matches}
           ratingWeights={ratingWeights}
+          availableSeasons={availableSeasons}
+          defaultSeason={defaultSeason}
           authStatus={authStatus}
           setSelectedPlayerForEdit={handleSelectPlayer}
           onViewAllMatches={handleViewAllMatches}
+          onOpenWrapped={(season) => setWrappedSeason(season && season !== 'all' ? season : defaultSeason)}
           onRegenerateReport={(m) => triggerMatchReportGeneration(m, true)}
           generatingMatchId={generatingMatchId}
           reportErrors={reportErrors}
@@ -468,6 +491,8 @@ export default function FridayNightFUT() {
         <StatsLogger
           players={players}
           matches={matches}
+          availableSeasons={availableSeasons}
+          defaultSeason={defaultSeason}
           onBack={() => setView('dashboard')}
         />
       )}
@@ -488,6 +513,7 @@ export default function FridayNightFUT() {
           upcomingTeams={upcomingTeams}
           matches={matches}
           playerStreaks={playerStreaks}
+          defaultSeason={defaultSeason}
           onLogMatch={(teams, matchType = 'add-match') => { setMatchSetup(teams); setView(matchType); }}
         />
       )}
@@ -498,12 +524,15 @@ export default function FridayNightFUT() {
           matches={matches}
           playerStreaks={playerStreaks}
           ratingWeights={ratingWeights}
+          availableSeasons={availableSeasons}
+          defaultSeason={defaultSeason}
           onSelectPlayer={handleSelectPlayer}
           onAddMatch={() => { setMatchSetup(null); setEditingMatch(null); setView('log-match'); }}
           onEditMatch={(m) => { setEditingMatch(m); setView('log-match'); }}
           onDeleteMatch={handleDeleteMatch}
           currentUserRole={authStatus.role}
           navRequest={statsNavRequest}
+          onOpenWrapped={(season) => setWrappedSeason(season && season !== 'all' ? season : defaultSeason)}
           onRegenerateReport={(m) => triggerMatchReportGeneration(m, true)}
           generatingMatchId={generatingMatchId}
           reportErrors={reportErrors}
@@ -531,6 +560,7 @@ export default function FridayNightFUT() {
           players={players}
           matches={matches}
           playerStreaks={playerStreaks}
+          ratingWeights={ratingWeights}
           userRole={authStatus.role}
           onSelectPlayer={handleSelectPlayer}
         />
@@ -562,6 +592,7 @@ export default function FridayNightFUT() {
                     matches={matches}
                     players={players}
                     initialSeason={selectedPlayerSeason}
+                    availableSeasons={availableSeasons}
                     onCompare={handleComparePlayer}
                     rank={sortedPlayers.findIndex(p => p.id === activePlayerForModal.id) + 1}
                     onUploadClick={() => authStatus.role === 'admin' && document.getElementById('photo-upload').click()}
@@ -646,7 +677,28 @@ export default function FridayNightFUT() {
         </div>
       )}
 
-      {showImporter && authStatus.role === 'admin' && <LegacyImporter onComplete={() => { setShowImporter(false); setView('dashboard'); }} onCancel={() => setShowImporter(false)} />}
+      {showImporter && authStatus.role === 'admin' && (
+        <LegacyImporter
+          availableSeasons={availableSeasons}
+          defaultSeason={defaultSeason}
+          onComplete={() => { setShowImporter(false); setView('dashboard'); }}
+          onCancel={() => setShowImporter(false)}
+        />
+      )}
+
+      {wrappedSeason && (
+        <SeasonWrappedModal
+          initialSeason={wrappedSeason}
+          availableSeasons={availableSeasons}
+          players={players}
+          matches={matches}
+          ratingWeights={ratingWeights}
+          playerStreaks={playerStreaks}
+          isAdmin={authStatus.role === 'admin'}
+          onSelectPlayer={handleSelectPlayer}
+          onClose={() => setWrappedSeason(null)}
+        />
+      )}
 
       {/* Big Night Game Picker */}
       {showGamePicker && authStatus.role === 'admin' && upcomingTeams && (

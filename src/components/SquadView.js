@@ -51,6 +51,7 @@ export default function SquadView({
                 <AdminTools
                     user={user}
                     players={players}
+                    matches={matches}
                     availableLegends={availableLegends}
                     setShowImporter={setShowImporter}
                     handleSeedData={handleSeedData}
@@ -61,7 +62,7 @@ export default function SquadView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 {squadDisplayPlayers.map(p => {
                     const status = getPlayerStatus(p.id);
-                    const pStats = getPlayerStats(p, matches, 'all');
+                    const pStats = getPlayerStats(p, matches, 'all', ratingWeights);
                     return (
                         <div
                             key={p.id}

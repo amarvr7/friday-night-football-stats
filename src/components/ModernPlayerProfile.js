@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Camera, Sliders, Flame, Target, Trophy, Award, Sparkles, Plus, Minus, Edit3, GitCompareArrows } from 'lucide-react';
-import { calculateOverall, mapRating, getPlayerStats } from '../utils/helpers';
+import { calculateOverall, mapRating, getPlayerStats, BASE_SEASONS } from '../utils/helpers';
 import PlayerMatchLog from './PlayerMatchLog';
 
 const ModernPlayerProfile = ({ 
@@ -9,6 +9,7 @@ const ModernPlayerProfile = ({
     matches = [],
     players = [],
     initialSeason = 'all',
+    availableSeasons = BASE_SEASONS,
     onUploadClick, 
     onEditRatings, 
     onCompare,
@@ -22,11 +23,12 @@ const ModernPlayerProfile = ({
     const [activeSeason, setActiveSeason] = useState(initialSeason);
     const [editingStats, setEditingStats] = useState(false);
 
-    const statsToUse = matches.length > 0 || player.historical || player.season2026
+    const hasManualSeasonData = Object.keys(player || {}).some(k => /^season\d{4}$/.test(k));
+    const statsToUse = matches.length > 0 || player.historical || hasManualSeasonData
         ? getPlayerStats(player, matches, activeSeason, ratingWeights)
         : (seasonStats || player);
 
-    const overall = calculateOverall(player, statsToUse, streaks, activeSeason === '2026' || forceDynamic);
+    const overall = calculateOverall(player, statsToUse, streaks, activeSeason !== 'all' || forceDynamic);
     const { ratings } = player;
 
     // Calculate dynamic stat bumps based on streaks
@@ -200,17 +202,20 @@ const ModernPlayerProfile = ({
                     <button
                         type="button"
                         onClick={() => setActiveSeason('all')}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${activeSeason === 'all' ? 'bg-slate-700 text-white' : 'text-slate-500 hover:text-slate-300'}`}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all ${activeSeason === 'all' ? 'bg-slate-700 text-white' : 'text-slate-500 hover:text-slate-300'}`}
                     >
                         All-Time
                     </button>
-                    <button
-                        type="button"
-                        onClick={() => setActiveSeason('2026')}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${activeSeason === '2026' ? 'bg-green-600 text-white' : 'text-slate-500 hover:text-slate-300'}`}
-                    >
-                        2026
-                    </button>
+                    {availableSeasons.map(year => (
+                        <button
+                            key={year}
+                            type="button"
+                            onClick={() => setActiveSeason(year)}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all ${activeSeason === year ? 'bg-green-600 text-white' : 'text-slate-500 hover:text-slate-300'}`}
+                        >
+                            {year}
+                        </button>
+                    ))}
                 </div>
             </div>
 
@@ -276,7 +281,7 @@ const ModernPlayerProfile = ({
                 <div className="bg-slate-950/40 border border-slate-800/80 rounded-xl p-3">
                     <div className="flex items-center justify-between mb-2.5 pb-1.5 border-b border-slate-800/60">
                         <h3 className="text-xs font-black text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                            <Award size={13} className="text-purple-500" /> {activeSeason === '2026' ? '2026 Stats' : 'Career Stats'}
+                            <Award size={13} className="text-purple-500" /> {activeSeason !== 'all' ? `${activeSeason} Stats` : 'Career Stats'}
                         </h3>
                         {canEdit && onStatChange && (
                             <button

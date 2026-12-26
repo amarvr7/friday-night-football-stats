@@ -1,9 +1,9 @@
 import React, { useState, useMemo } from 'react';
-import { Shirt, Zap, TrendingUp } from 'lucide-react';
+import { Shirt, Zap, TrendingUp, Sparkles } from 'lucide-react';
 import CheckInSystem from './CheckInSystem';
 import LeaderboardRow from './LeaderboardRow';
 import LastMatchCard from './LastMatchCard';
-import { calculateOverall, getPlayerStats } from '../utils/helpers';
+import { calculateOverall, getPlayerStats, BASE_SEASONS } from '../utils/helpers';
 import { getPremierLeagueLeaderboards } from '../utils/statsEngine';
 
 // Thursday/Friday are match-planning days: check-in goes first. Otherwise lead with the result.
@@ -17,14 +17,18 @@ export default function DashboardView({
     checkins,
     matches, // NEW: Matches for local calculation
     ratingWeights = {},
+    availableSeasons = BASE_SEASONS,
+    defaultSeason = '2026',
     authStatus,
     setSelectedPlayerForEdit,
     onViewAllMatches,
+    onOpenWrapped = null,
     onRegenerateReport = null,
     generatingMatchId = null,
     reportErrors = {}
 }) {
-    const [filterYear, setFilterYear] = useState('2026');
+    const [selectedYear, setSelectedYear] = useState(null);
+    const filterYear = selectedYear ?? defaultSeason;
     const isPlanningDay = MATCH_PLANNING_DAYS.includes(new Date().getDay());
 
     const lastMatchSection = (
@@ -32,7 +36,7 @@ export default function DashboardView({
             matches={matches}
             players={players}
             ratingWeights={ratingWeights}
-            onSelectPlayer={(p) => setSelectedPlayerForEdit(p, '2026')}
+            onSelectPlayer={(p) => setSelectedPlayerForEdit(p, filterYear)}
             onViewAllMatches={onViewAllMatches}
             canRegenerate={authStatus?.role === 'admin'}
             onRegenerateReport={onRegenerateReport}
@@ -50,7 +54,7 @@ export default function DashboardView({
                 ...p,
                 ...dynamicStats,
                 // Recalculate OVR based on these stats
-                overall: calculateOverall(p, dynamicStats, playerStreaks && playerStreaks[p.id], filterYear === '2026')
+                overall: calculateOverall(p, dynamicStats, playerStreaks && playerStreaks[p.id], filterYear !== 'all')
             };
         });
 
@@ -188,25 +192,39 @@ export default function DashboardView({
             {isPlanningDay && lastMatchSection}
 
             <section>
-                <div className="flex justify-between items-center mb-4">
+                <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
                     <h2 className="text-slate-300 font-black uppercase tracking-wider text-xs sm:text-sm flex items-center gap-2">
-                        <Zap size={16} className="text-yellow-400" /> {filterYear === '2026' ? '2026 Season Leaders' : 'All-Time Leaders'}
+                        <Zap size={16} className="text-yellow-400" /> {filterYear !== 'all' ? `${filterYear} Season Leaders` : 'All-Time Leaders'}
                     </h2>
 
-                    {/* TOGGLE */}
-                    <div className="flex bg-slate-900 rounded-xl p-1 border border-slate-700/80">
-                        <button
-                            onClick={() => setFilterYear('all')}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${filterYear === 'all' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'}`}
-                        >
-                            All Time
-                        </button>
-                        <button
-                            onClick={() => setFilterYear('2026')}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${filterYear === '2026' ? 'bg-green-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'}`}
-                        >
-                            2026
-                        </button>
+                    {/* SEASON TOGGLE & WRAPPED */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                        {onOpenWrapped && (
+                            <button
+                                type="button"
+                                onClick={() => onOpenWrapped(filterYear !== 'all' ? filterYear : defaultSeason)}
+                                className="px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-purple-600/90 to-pink-600/90 hover:from-purple-500 hover:to-pink-500 text-white shadow-md flex items-center gap-1.5 transition-all"
+                            >
+                                <Sparkles size={13} /> {filterYear !== 'all' ? `${filterYear} Wrapped` : `${defaultSeason} Wrapped`}
+                            </button>
+                        )}
+                        <div className="flex bg-slate-900 rounded-xl p-1 border border-slate-700/80">
+                            <button
+                                onClick={() => setSelectedYear('all')}
+                                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${filterYear === 'all' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'}`}
+                            >
+                                All Time
+                            </button>
+                            {availableSeasons.map(year => (
+                                <button
+                                    key={year}
+                                    onClick={() => setSelectedYear(year)}
+                                    className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${filterYear === year ? 'bg-green-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'}`}
+                                >
+                                    {year}
+                                </button>
+                            ))}
+                        </div>
                     </div>
                 </div>
 
@@ -257,7 +275,7 @@ export default function DashboardView({
             <section>
                 <div className="flex justify-between items-center mb-4">
                     <h2 className="text-slate-300 font-black uppercase tracking-wider text-xs sm:text-sm flex items-center gap-2">
-                        <TrendingUp size={16} className="text-green-400" /> {filterYear === '2026' ? '2026 Standings' : 'All-Time Standings'}
+                        <TrendingUp size={16} className="text-green-400" /> {filterYear !== 'all' ? `${filterYear} Standings` : 'All-Time Standings'}
                     </h2>
                     <span className="text-[11px] text-slate-500 font-bold">Tap player for card</span>
                 </div>

@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { FileUp, BarChart2, X } from 'lucide-react';
 import { writeBatch, collection, getDocs, doc, serverTimestamp } from 'firebase/firestore';
 import { db, PROJECT_ID, COLLECTIONS } from '../services/firebase';
+import { BASE_SEASONS, getSeasonFieldName } from '../utils/helpers';
 
-const LegacyImporter = ({ onComplete, onCancel }) => {
+const LegacyImporter = ({ onComplete, onCancel, availableSeasons = BASE_SEASONS, defaultSeason = '2026' }) => {
     const [step, setStep] = useState('select');
-    const [importType, setImportType] = useState('alltime'); // 'alltime' or '2026'
+    const [importType, setImportType] = useState('alltime'); // 'alltime' or 'season'
+    const [importSeason, setImportSeason] = useState(defaultSeason);
     const [parsedData, setParsedData] = useState([]);
     const [errorMsg, setErrorMsg] = useState('');
 
@@ -25,7 +27,7 @@ const LegacyImporter = ({ onComplete, onCancel }) => {
             csvContent += 'Amar,1,1,2,1,5,2,1\n';
             csvContent += 'JT,1,0,1,0,2,5,0\n';
             csvContent += 'Johann,1,1,1,2,5,2,0\n';
-            filename = '2026_stats_template.csv';
+            filename = `${importSeason}_stats_template.csv`;
         }
 
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -208,16 +210,19 @@ const LegacyImporter = ({ onComplete, onCancel }) => {
                         goalsAgainst: (existing?.historical?.goalsAgainst || 0) + safeGoalsAgainst,
                         motms: (existing?.historical?.motms || 0) + safeMotms
                     };
-                } else if (importType === '2026') {
-                    mergedPayload.season2026 = {
-                        goals: (existing?.season2026?.goals || 0) + safeGoals,
-                        wins: (existing?.season2026?.wins || 0) + safeWins,
-                        games: (existing?.season2026?.games || 0) + safeGames,
-                        assists: (existing?.season2026?.assists || 0) + safeAssists,
-                        cleanSheets: (existing?.season2026?.cleanSheets || 0) + safeCleanSheets,
-                        goalsFor: (existing?.season2026?.goalsFor || 0) + safeGoalsFor,
-                        goalsAgainst: (existing?.season2026?.goalsAgainst || 0) + safeGoalsAgainst,
-                        motms: (existing?.season2026?.motms || 0) + safeMotms
+                } else if (importType === 'season') {
+                    const seasonKey = getSeasonFieldName(importSeason);
+                    const existingSeason = existing?.[seasonKey] || {};
+                    mergedPayload[seasonKey] = {
+                        ...existingSeason,
+                        goals: (existingSeason.goals || 0) + safeGoals,
+                        wins: (existingSeason.wins || 0) + safeWins,
+                        games: (existingSeason.games || 0) + safeGames,
+                        assists: (existingSeason.assists || 0) + safeAssists,
+                        cleanSheets: (existingSeason.cleanSheets || 0) + safeCleanSheets,
+                        goalsFor: (existingSeason.goalsFor || 0) + safeGoalsFor,
+                        goalsAgainst: (existingSeason.goalsAgainst || 0) + safeGoalsAgainst,
+                        motms: (existingSeason.motms || 0) + safeMotms
                     };
                 }
 
@@ -265,19 +270,34 @@ const LegacyImporter = ({ onComplete, onCancel }) => {
                                 </div>
                             </button>
 
-                            <button
-                                onClick={() => { setImportType('2026'); setStep('upload'); }}
-                                className="bg-slate-700 hover:bg-slate-600 border-2 border-slate-600 hover:border-blue-500 rounded-xl p-6 text-left transition-all group"
-                            >
-                                <div className="flex items-center gap-3 mb-3">
-                                    <FileUp className="text-green-400" size={32} />
-                                    <h4 className="text-lg font-bold text-white">2026 Match Stats</h4>
+                            <div className="bg-slate-700 border-2 border-slate-600 hover:border-blue-500 rounded-xl p-6 text-left transition-all flex flex-col justify-between">
+                                <div>
+                                    <div className="flex items-center justify-between gap-2 mb-3">
+                                        <div className="flex items-center gap-3">
+                                            <FileUp className="text-green-400" size={32} />
+                                            <h4 className="text-lg font-bold text-white">Season Match Stats</h4>
+                                        </div>
+                                        <select
+                                            value={importSeason}
+                                            onChange={(e) => setImportSeason(e.target.value)}
+                                            aria-label="Season year to import"
+                                            className="bg-slate-900 border border-slate-500 text-white text-xs font-bold rounded-lg px-2.5 py-1.5"
+                                        >
+                                            {availableSeasons.map(year => (
+                                                <option key={year} value={year}>{year}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <p className="text-slate-400 text-sm mb-4">Import match-by-match stats for the {importSeason} season</p>
                                 </div>
-                                <p className="text-slate-400 text-sm mb-4">Import match-by-match stats for the 2026 season</p>
-                                <div className="flex items-center text-blue-400 text-sm font-bold group-hover:underline">
-                                    Use 2026 Template →
-                                </div>
-                            </button>
+                                <button
+                                    type="button"
+                                    onClick={() => { setImportType('season'); setStep('upload'); }}
+                                    className="flex items-center text-blue-400 text-sm font-bold hover:underline"
+                                >
+                                    Use {importSeason} Template →
+                                </button>
+                            </div>
                         </div>
 
                         <div className="mt-auto">

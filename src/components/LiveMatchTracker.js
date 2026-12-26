@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Activity, Star, Timer, CheckCircle, Plus, Minus, UserPlus, Share2 } from 'lucide-react';
+import { Activity, Star, Timer, CheckCircle, Plus, Minus, UserPlus, Share2, Calendar } from 'lucide-react';
+import { formatDateInputValue, parseDateInputValue } from '../utils/matchHelpers';
 
 const LIVE_STORAGE_KEY = 'friday_fut_live_match_v1';
 
@@ -57,6 +58,7 @@ const LiveMatchTracker = ({ players, onSave, onCancel, initialTeams }) => {
     
     // Fallback if they wanted to bypass the tracker
     const [pkWinner, setPkWinner] = useState(() => savedSession?.pkWinner || null);
+    const [matchDate, setMatchDate] = useState(() => savedSession?.matchDate || formatDateInputValue(new Date()));
 
     const togglePk = (pid, result) => {
         setPkAttempts(prev => ({
@@ -151,6 +153,7 @@ const LiveMatchTracker = ({ players, onSave, onCancel, initialTeams }) => {
         setMatchPhase('playing');
         setPkAttempts({});
         setPkWinner(null);
+        setMatchDate(formatDateInputValue(new Date()));
         setTeamSignature(initialTeamsSignature);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [initialTeams]);
@@ -166,6 +169,7 @@ const LiveMatchTracker = ({ players, onSave, onCancel, initialTeams }) => {
                     matchPhase,
                     pkAttempts,
                     pkWinner,
+                    matchDate,
                     teamLabels,
                     teamSignature
                 }));
@@ -173,7 +177,7 @@ const LiveMatchTracker = ({ players, onSave, onCancel, initialTeams }) => {
                 // Ignore storage quota errors
             }
         }
-    }, [matchData, motmVotes, timeElapsed, matchPhase, pkAttempts, pkWinner, teamLabels, teamSignature]);
+    }, [matchData, motmVotes, timeElapsed, matchPhase, pkAttempts, pkWinner, matchDate, teamLabels, teamSignature]);
 
     const clearSavedSession = () => {
         try {
@@ -261,7 +265,7 @@ const LiveMatchTracker = ({ players, onSave, onCancel, initialTeams }) => {
 
         let blueWin = blueScore > whiteScore ? 1 : (blueScore === whiteScore ? 0.5 : 0);
         let whiteWin = whiteScore > blueScore ? 1 : (whiteScore === blueScore ? 0.5 : 0);
-        let effectivePkWinner = pkWinner;
+        let effectivePkWinner = null;
 
         if (blueScore === whiteScore) {
             let bluePkGoals = 0;
@@ -302,8 +306,9 @@ const LiveMatchTracker = ({ players, onSave, onCancel, initialTeams }) => {
             };
         });
 
+        const resolvedDate = parseDateInputValue(matchDate);
         clearSavedSession();
-        onSave(finalData, { motm, pkWinner: effectivePkWinner, pkAttempts, teamLabels });
+        onSave(finalData, { motm, pkWinner: effectivePkWinner, pkAttempts, teamLabels, matchDate: resolvedDate });
     };
 
     const handleShare = () => {
@@ -755,6 +760,26 @@ const LiveMatchTracker = ({ players, onSave, onCancel, initialTeams }) => {
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {matchPhase === 'voting' && (
+                <div className="mb-6 bg-slate-900/60 rounded-xl p-4 border border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <label htmlFor="live-match-date" className="text-slate-300 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+                            <Calendar size={14} className="text-blue-400" /> Match Date
+                        </label>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                            Confirm or adjust the game date before saving.
+                        </p>
+                    </div>
+                    <input
+                        id="live-match-date"
+                        type="date"
+                        value={matchDate}
+                        onChange={(e) => setMatchDate(e.target.value)}
+                        className="bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700 focus:border-blue-500 outline-none text-sm font-mono"
+                    />
                 </div>
             )}
 

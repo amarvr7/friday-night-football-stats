@@ -1,4 +1,4 @@
-import { isMatchIn2026 } from './helpers';
+import { isMatchInSeason } from './helpers';
 import { getMatchDate } from './matchHelpers';
 
 // Default configurable weights for the 0-10 Match Contribution Rating (MCR)
@@ -196,14 +196,16 @@ export const calculateAllMatchRatings = (match, players = [], customWeights = {}
     return ratings;
 };
 
-// Calculate last-five-match form for a player in a given season ('all' or '2026')
+// Calculate last-five-match form for a player in a given season ('all', '2026', '2027', ...)
 export const getLastFiveForm = (player, matches = [], season = 'all', customWeights = {}) => {
     if (!player || !player.id) {
         return { results: [], detailed: [], summary: 'N/A', averageRating: 0 };
     }
 
     const cleanMatches = deduplicateMatches(matches);
-    const seasonMatches = season === '2026' ? cleanMatches.filter(isMatchIn2026) : cleanMatches;
+    const seasonMatches = season && season !== 'all'
+        ? cleanMatches.filter(m => isMatchInSeason(m, season))
+        : cleanMatches;
 
     // Repeat appearances across matches (including Big Night Game 1 and Game 2) are each distinct appearances,
     // ordered newest first. Within a single match object, player.id is keyed once.

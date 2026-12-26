@@ -31,7 +31,7 @@ const TEAM_DEFS = [
 
 const EMPTY_TEAMS = { blue: [], white: [], red: [], green: [] };
 
-const TeamGenerator = ({ players, matches, playerStreaks, onLogMatch, upcomingTeams }) => {
+const TeamGenerator = ({ players, matches, playerStreaks, defaultSeason = '2026', onLogMatch, upcomingTeams }) => {
     const [confirmedPlayers, setConfirmedPlayers] = useState([]);
     const [teams, setTeams] = useState(EMPTY_TEAMS);
     const [checkinCount, setCheckinCount] = useState(0);
@@ -82,9 +82,9 @@ const TeamGenerator = ({ players, matches, playerStreaks, onLogMatch, upcomingTe
     }, [upcomingTeams, players]);
 
 
-    // Helper to calculate a player's dynamic 2026 rating
+    // Helper to calculate a player's dynamic active-season rating
     const getDynamicRating = (player) => {
-        const dynamicStats = getPlayerStats(player, matches, '2026');
+        const dynamicStats = getPlayerStats(player, matches, defaultSeason);
         const streaks = playerStreaks?.[player.id];
         return calculateOverall(player, dynamicStats, streaks, true); // forceDynamic = true
     };

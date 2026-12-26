@@ -4,7 +4,7 @@ import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db, PROJECT_ID, COLLECTIONS } from '../services/firebase';
 import { getPlayerStats } from '../utils/helpers';
 
-const RecordsView = ({ players, matches, playerStreaks, userRole, onSelectPlayer }) => {
+const RecordsView = ({ players, matches, playerStreaks, ratingWeights = {}, userRole, onSelectPlayer }) => {
     const [customRecords, setCustomRecords] = useState([]);
 
     useEffect(() => {
@@ -24,9 +24,9 @@ const RecordsView = ({ players, matches, playerStreaks, userRole, onSelectPlayer
     const playersWithStats = useMemo(() => {
         return players.map(p => ({
             ...p,
-            ...getPlayerStats(p, matches, 'all')
+            ...getPlayerStats(p, matches, 'all', ratingWeights)
         }));
-    }, [players, matches]);
+    }, [players, matches, ratingWeights]);
 
     // Determine current active streaks across all players
     const activeWinStreaks = [...players].sort((a, b) => (playerStreaks[b.id]?.winStreak || 0) - (playerStreaks[a.id]?.winStreak || 0)).slice(0, 3);
