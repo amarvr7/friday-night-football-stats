@@ -1,6 +1,7 @@
 import React from 'react';
+import { getRatingColorClass } from '../utils/statsEngine';
 
-const LeaderboardRow = ({ player, rank, overall, stats, showAssists }) => {
+const LeaderboardRow = ({ player, rank, rating, stats, showAssists }) => {
     const gp = stats ? stats.gamesPlayed : (player.gamesPlayed || 0);
     const winsRaw = stats ? stats.wins : (player.wins || 0);
     const wins = winsRaw % 1 === 0 ? winsRaw : winsRaw.toFixed(1);
@@ -8,6 +9,9 @@ const LeaderboardRow = ({ player, rank, overall, stats, showAssists }) => {
     const assists = stats ? (stats.assists || 0) : (player.assists || 0);
     const cs = stats ? (stats.cleanSheets || 0) : (player.cleanSheets || 0);
     const form = stats?.lastFiveForm || [];
+    const trackedGames = stats?.trackedMatchesPlayed || 0;
+    const displayRating = typeof rating === 'number' && rating > 0 ? rating : (stats?.avgMatchRating || 0);
+    const hasTrackedRating = trackedGames > 0 && displayRating > 0;
 
     return (
         <div className="group flex items-center justify-between p-3 sm:p-4 bg-slate-800/80 border-b border-slate-700/70 last:border-0 hover:bg-slate-700/40 active:bg-slate-700/60 transition-colors min-h-[64px]">
@@ -81,9 +85,14 @@ const LeaderboardRow = ({ player, rank, overall, stats, showAssists }) => {
                     <div className="text-[10px] text-slate-500 uppercase font-bold">Goals</div>
                     <div className="text-white font-mono text-base font-bold">{goals}</div>
                 </div>
-                <div className="text-center bg-slate-900 px-2.5 py-1.5 rounded-xl border border-slate-700/80 min-w-[48px] sm:min-w-[56px]">
-                    <div className="text-[8px] sm:text-[9px] text-slate-500 uppercase font-black leading-none mb-0.5">OVR</div>
-                    <div className={`font-black text-base sm:text-lg leading-none ${overall >= 80 ? 'text-yellow-400' : overall >= 70 ? 'text-green-400' : 'text-cyan-400'}`}>{overall}</div>
+                <div
+                    className="text-center bg-slate-900 px-2.5 py-1.5 rounded-xl border border-slate-700/80 min-w-[52px] sm:min-w-[60px]"
+                    title={hasTrackedRating ? `Average Match Rating across ${trackedGames} tracked game${trackedGames === 1 ? '' : 's'}` : 'No tracked matches in this period'}
+                >
+                    <div className="text-[8px] sm:text-[9px] text-slate-500 uppercase font-black leading-none mb-0.5">RTG</div>
+                    <div className={`font-black font-mono text-base sm:text-lg leading-none ${hasTrackedRating ? getRatingColorClass(displayRating) : 'text-slate-500'}`}>
+                        {hasTrackedRating ? displayRating.toFixed(1) : '—'}
+                    </div>
                 </div>
             </div>
         </div>

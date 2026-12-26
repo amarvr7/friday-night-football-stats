@@ -1,9 +1,11 @@
 import {
     DEFAULT_RATING_WEIGHTS,
+    BASE_TIERS,
     computeMatchFingerprint,
     deduplicateMatches,
     calculateMatchContributionRating,
     calculateAllMatchRatings,
+    calculatePowerRating,
     getLastFiveForm,
     getPremierLeagueLeaderboards
 } from '../statsEngine';
@@ -207,41 +209,103 @@ describe('Statistical Calculations & Edge Cases (statsEngine & helpers)', () => 
         expect(streaks.last5).toEqual(['W', 'D', 'L', 'W', 'W']);
     });
 
-    test('calculates configurable 0-10 Match Contribution Rating in code and clamps between 0 and 10', () => {
-        const standoutPerf = {
-            goals: 3,
+    test('calculates calibrated 0-10 Match Rating with diminishing returns, defensive credit, sign-safe penalties, and clamping', () => {
+        // Rare all-timer masterclass hits 10.0
+        const allTimerPerf = {
+            goals: 4,
             assists: 2,
             win: 1,
             cleanSheet: true,
-            goalsFor: 5,
+            goalsFor: 6,
             goalsAgainst: 0,
             ownGoals: 0
         };
-        const defaultRating = calculateMatchContributionRating(standoutPerf, true, DEFAULT_RATING_WEIGHTS);
-        expect(defaultRating).toBe(10.0);
+        expect(calculateMatchContributionRating(allTimerPerf, true, DEFAULT_RATING_WEIGHTS)).toBe(10.0);
 
+        // Lockdown defender in tight 2-1 win (0G, 0A) outrates both an 8-7 passenger and an 8-2 blowout stat-padder
+        const lockdownDefender = calculateMatchContributionRating(
+            { goals: 0, assists: 0, win: 1, cleanSheet: false, goalsFor: 2, goalsAgainst: 1, ownGoals: 0 },
+            false
+        );
+        const trackMeetPassenger = calculateMatchContributionRating(
+            { goals: 0, assists: 0, win: 1, cleanSheet: false, goalsFor: 8, goalsAgainst: 7, ownGoals: 0 },
+            false
+        );
+        const blowoutStatPadder = calculateMatchContributionRating(
+            { goals: 2, assists: 0, win: 0, cleanSheet: false, goalsFor: 2, goalsAgainst: 8, ownGoals: 0 },
+            false
+        );
+        expect(lockdownDefender).toBeGreaterThan(trackMeetPassenger);
+        expect(lockdownDefender).toBeGreaterThan(blowoutStatPadder);
+
+        // Diminishing returns: 3 goals in a 5-3 win shouldn't cap at 10.0
+        const hatTrickWin = calculateMatchContributionRating(
+            { goals: 3, assists: 0, win: 1, cleanSheet: false, goalsFor: 5, goalsAgainst: 3, ownGoals: 0 },
+            false
+        );
+        expect(hatTrickWin).toBeGreaterThan(8.5);
+        expect(hatTrickWin).toBeLessThan(9.8);
+
+        // Nightmare performance clamps safely to 0.0
         const nightmarePerf = {
             goals: 0,
             assists: 0,
             win: 0,
             cleanSheet: false,
             goalsFor: 0,
-            goalsAgainst: 6,
-            ownGoals: 8
+            goalsAgainst: 8,
+            ownGoals: 10
         };
-        const minClamped = calculateMatchContributionRating(nightmarePerf, false, DEFAULT_RATING_WEIGHTS);
-        expect(minClamped).toBe(0.0);
+        expect(calculateMatchContributionRating(nightmarePerf, false, DEFAULT_RATING_WEIGHTS)).toBe(0.0);
 
-        // Custom weights test
-        const customRating = calculateMatchContributionRating(
-            { goals: 1, assists: 0, win: 1, cleanSheet: false, goalsFor: 2, goalsAgainst: 1, ownGoals: 0 },
+        // Sign-safety: even if an admin enters positive numbers for lossPenalty/ownGoalPenalty, they still penalize
+        const signSafeLoss = calculateMatchContributionRating(
+            { goals: 0, assists: 0, win: 0, cleanSheet: false, goalsFor: 1, goalsAgainst: 3, ownGoals: 1 },
             false,
-            { ...DEFAULT_RATING_WEIGHTS, baseline: 5.0, goalWeight: 2.0, winBonus: 1.0, goalDiffMultiplier: 0 }
+            { ...DEFAULT_RATING_WEIGHTS, lossPenalty: 0.4, ownGoalPenalty: 0.7 }
+        );
+        const negativeSignLoss = calculateMatchContributionRating(
+            { goals: 0, assists: 0, win: 0, cleanSheet: false, goalsFor: 1, goalsAgainst: 3, ownGoals: 1 },
+            false,
+            { ...DEFAULT_RATING_WEIGHTS, lossPenalty: -0.4, ownGoalPenalty: -0.7 }
+        );
+        expect(signSafeLoss).toBe(negativeSignLoss);
+
+        // Custom weights scaling check
+        const customRating = calculateMatchContributionRating(
+            { goals: 1, assists: 0, win: 1, cleanSheet: false, goalsFor: 4, goalsAgainst: 3, ownGoals: 0 },
+            false,
+            { ...DEFAULT_RATING_WEIGHTS, baseline: 5.0, goalWeight: 2.0, winBonus: 1.0, goalDiffMultiplier: 0, goalShareCap: 0 }
         );
         expect(customRating).toBe(8.0);
 
         const matchRatings = calculateAllMatchRatings(sampleMatches[0], samplePlayers);
         expect(matchRatings.p1.rating).toBeGreaterThan(matchRatings.p2.rating);
+    });
+
+    test('calculatePowerRating blends Base Tier with last 12 tracked matches across seasons', () => {
+        // Brand-new Elite ringer with 0 tracked matches starts at Elite base tier (7.5)
+        const newRinger = { id: 'new1', name: 'NewRinger', baseTier: 'elite' };
+        const ringerPower = calculatePowerRating(newRinger, sampleMatches);
+        expect(ringerPower.powerRating).toBe(BASE_TIERS.elite.rating);
+        expect(ringerPower.recentCount).toBe(0);
+
+        // Default tier for player without baseTier is Regular (6.3)
+        const newRegular = { id: 'new2', name: 'NewRegular' };
+        expect(calculatePowerRating(newRegular, []).powerRating).toBe(BASE_TIERS.regular.rating);
+
+        // Experienced player with 12 strong tracked matches is driven primarily by real match ratings
+        const twelveStrongMatches = Array.from({ length: 12 }).map((_, idx) => ({
+            id: `strong_${idx}`,
+            date: { seconds: baseDate2026 + idx * 86400 },
+            motm: idx % 3 === 0 ? 'p1' : null,
+            stats: {
+                p1: { team: 'blue', goals: 2, assists: 1, win: 1, cleanSheet: false, goalsFor: 4, goalsAgainst: 2, ownGoals: 0 }
+            }
+        }));
+        const vetPower = calculatePowerRating({ id: 'p1', name: 'Amar', baseTier: 'developing' }, twelveStrongMatches);
+        expect(vetPower.recentCount).toBe(12);
+        expect(vetPower.powerRating).toBeGreaterThan(7.8);
     });
 
     test('builds Golden Boot, Playmaker, Most Wins, and Clean Sheet leaderboards accurately', () => {

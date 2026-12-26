@@ -1,24 +1,24 @@
 import React, { useState } from 'react';
-import { Camera, Sliders, Flame, Target, Trophy, Award, Sparkles, Plus, Minus, Edit3, GitCompareArrows } from 'lucide-react';
-import { calculateOverall, mapRating, getPlayerStats, BASE_SEASONS } from '../utils/helpers';
+import { Camera, Sliders, Flame, Target, Trophy, Award, Sparkles, Plus, Minus, Edit3, GitCompareArrows, TrendingUp, Shield } from 'lucide-react';
+import { getPlayerStats, BASE_SEASONS } from '../utils/helpers';
+import { getRatingColorClass, getRatingPillClass, getPlayerBaseTier } from '../utils/statsEngine';
 import PlayerMatchLog from './PlayerMatchLog';
 
-const ModernPlayerProfile = ({ 
-    player, 
-    rank, 
+const ModernPlayerProfile = ({
+    player,
+    rank,
     matches = [],
     players = [],
     initialSeason = 'all',
     availableSeasons = BASE_SEASONS,
-    onUploadClick, 
-    onEditRatings, 
+    onUploadClick,
+    onEditBaseTier,
     onCompare,
     canEdit,
-    onStatChange, 
-    seasonStats, 
-    streaks, 
-    ratingWeights = {},
-    forceDynamic = false 
+    onStatChange,
+    seasonStats,
+    streaks,
+    ratingWeights = {}
 }) => {
     const [activeSeason, setActiveSeason] = useState(initialSeason);
     const [editingStats, setEditingStats] = useState(false);
@@ -28,42 +28,35 @@ const ModernPlayerProfile = ({
         ? getPlayerStats(player, matches, activeSeason, ratingWeights)
         : (seasonStats || player);
 
-    const overall = calculateOverall(player, statsToUse, streaks, activeSeason !== 'all' || forceDynamic);
-    const { ratings } = player;
+    const baseTier = statsToUse.baseTier || getPlayerBaseTier(player);
+    const hasTrackedInSeason = (statsToUse.trackedMatchesPlayed || 0) > 0 && (statsToUse.avgMatchRating || 0) > 0;
+    const heroRating = hasTrackedInSeason
+        ? statsToUse.avgMatchRating
+        : (statsToUse.powerRating || baseTier.rating);
+    const heroLabel = hasTrackedInSeason ? 'RATING' : 'TIER';
 
-    // Calculate dynamic stat bumps based on streaks
-    const fitnessBump = (streaks?.playedStreak >= 3) ? 5 : 0;
-    const passingBump = (streaks?.assistStreak || 0) * 2;
-    const shootingBump = (streaks?.goalStreak || 0) * 2;
-    const defenseBump = (streaks?.cleanSheetStreak || 0) * 3;
-
-    // 4 Core Stats
-    const fitness = Math.min(99, (ratings ? mapRating(ratings.fitness) : (80 + Math.min(statsToUse.gamesPlayed || 0, 19))) + fitnessBump);
-    const passing = Math.min(99, (ratings ? mapRating(ratings.control) : 65) + passingBump);
-    const shooting = Math.min(99, (ratings ? mapRating(ratings.shooting) : (Math.min(99, 60 + (statsToUse.goals || 0) * 2))) + shootingBump);
-    const defense = Math.min(99, (ratings ? mapRating(ratings.defense) : (Math.min(99, 50 + (statsToUse.gamesPlayed || 0)))) + defenseBump);
-
-    const winRate = statsToUse.gamesPlayed > 0 
-        ? ((statsToUse.wins / statsToUse.gamesPlayed) * 100).toFixed(0) 
+    const winRate = statsToUse.gamesPlayed > 0
+        ? ((statsToUse.wins / statsToUse.gamesPlayed) * 100).toFixed(0)
         : '0';
 
-    const goalsPerGame = statsToUse.gamesPlayed > 0 
-        ? (statsToUse.goals / statsToUse.gamesPlayed).toFixed(2) 
+    const goalsPerGame = statsToUse.gamesPlayed > 0
+        ? (statsToUse.goals / statsToUse.gamesPlayed).toFixed(2)
         : '0.00';
 
     const assistsPerGame = statsToUse.gamesPlayed > 0
         ? ((statsToUse.assists || 0) / statsToUse.gamesPlayed).toFixed(2)
         : '0.00';
 
-    const avgMcr = statsToUse.avgMatchRating > 0
-        ? statsToUse.avgMatchRating.toFixed(1)
-        : 'N/A';
+    const avgMcr = hasTrackedInSeason ? statsToUse.avgMatchRating.toFixed(1) : 'N/A';
+    const powerRatingText = (statsToUse.powerRating || baseTier.rating).toFixed(1);
+    const lastFiveDetailed = statsToUse.lastFiveDetailed || [];
+    const bestMatch = statsToUse.bestMatchInfo || null;
 
     const winsFormatted = (statsToUse.wins || 0) % 1 === 0
         ? (statsToUse.wins || 0)
         : (statsToUse.wins || 0).toFixed(1);
 
-    const StatBox = ({ label, value, valueClass = "text-white", statKey = null, step = 1 }) => (
+    const StatBox = ({ label, value, valueClass = 'text-white', statKey = null, step = 1 }) => (
         <div className="bg-slate-950/70 p-2 sm:p-2.5 rounded-xl border border-slate-800/80 flex flex-col justify-between">
             <span className="text-[8px] sm:text-[9px] text-slate-500 font-black uppercase tracking-wider block">{label}</span>
             <div className="flex items-center justify-center gap-1.5 mt-0.5">
@@ -96,19 +89,18 @@ const ModernPlayerProfile = ({
             <div className="absolute top-0 left-0 w-32 h-32 bg-blue-500/10 rounded-full blur-3xl pointer-events-none"></div>
             <div className="absolute bottom-0 right-0 w-32 h-32 bg-purple-500/10 rounded-full blur-3xl pointer-events-none"></div>
 
-            {/* Profile Header — Side-by-side even on iPhone for compact vertical height */}
+            {/* Profile Header */}
             <div className="flex items-center gap-3.5 sm:gap-5 pb-4 border-b border-slate-800/80 relative z-10">
-                {/* Round Avatar Container */}
                 <div className="relative group w-16 h-16 sm:w-22 sm:h-22 rounded-full overflow-hidden border-2 border-slate-700 bg-slate-800 shadow-lg flex items-center justify-center shrink-0">
-                    <img 
-                        src={player.photoUrl || '/logo.png'} 
-                        alt={player.name} 
+                    <img
+                        src={player.photoUrl || '/logo.png'}
+                        alt={player.name}
                         className="w-full h-full object-cover"
                     />
-                    
+
                     {onUploadClick && canEdit && (
-                        <button 
-                            onClick={(e) => { e.stopPropagation(); onUploadClick(); }} 
+                        <button
+                            onClick={(e) => { e.stopPropagation(); onUploadClick(); }}
                             className="absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity"
                         >
                             <Camera className="text-white drop-shadow-md" size={18} />
@@ -116,13 +108,14 @@ const ModernPlayerProfile = ({
                     )}
                 </div>
 
-                {/* Name & Rank */}
                 <div className="flex-1 min-w-0">
                     <h2 className="text-lg sm:text-2xl font-black text-white tracking-tight leading-tight mb-1 truncate">
                         {player.name}
                     </h2>
                     <div className="text-[10px] sm:text-xs text-slate-400 font-bold uppercase tracking-wider flex items-center gap-1.5 flex-wrap">
-                        <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-blue-400">Squad</span>
+                        <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-purple-300">
+                            {baseTier.label} Tier
+                        </span>
                         {rank > 0 && (
                             <>
                                 <span>•</span>
@@ -132,18 +125,31 @@ const ModernPlayerProfile = ({
                     </div>
                 </div>
 
-                {/* OVR Badge & Edit Attributes */}
+                {/* FotMob-style 0-10 Rating Badge & Edit Base Tier */}
                 <div className="flex items-center gap-1.5 shrink-0">
-                    <div className="w-14 h-14 sm:w-16 sm:h-16 flex flex-col items-center justify-center bg-slate-950/90 border-2 border-cyan-500/40 rounded-2xl shadow-[0_0_15px_rgba(6,182,212,0.15)] select-none">
-                        <span className="text-xl sm:text-2xl font-black text-cyan-400 tracking-tighter leading-none">{overall}</span>
-                        <span className="text-[9px] font-black text-slate-400 tracking-wider uppercase leading-none mt-1">OVR</span>
+                    <div
+                        className={`w-14 h-14 sm:w-16 sm:h-16 flex flex-col items-center justify-center bg-slate-950/90 border-2 rounded-2xl shadow-lg select-none ${
+                            heroRating >= 8.0
+                                ? 'border-yellow-500/50'
+                                : heroRating >= 7.0
+                                ? 'border-green-500/50'
+                                : 'border-cyan-500/40'
+                        }`}
+                        title={hasTrackedInSeason ? `${activeSeason === 'all' ? 'Career' : activeSeason} avg 0–10 Match Rating` : `Starter Base Tier (${baseTier.label})`}
+                    >
+                        <span className={`text-xl sm:text-2xl font-black font-mono tracking-tighter leading-none ${getRatingColorClass(heroRating)}`}>
+                            {heroRating.toFixed(1)}
+                        </span>
+                        <span className="text-[8px] font-black text-slate-400 tracking-wider uppercase leading-none mt-1">
+                            {heroLabel}
+                        </span>
                     </div>
-                    
-                    {canEdit && onEditRatings && (
-                        <button 
-                            onClick={(e) => { e.stopPropagation(); onEditRatings(); }} 
+
+                    {canEdit && onEditBaseTier && (
+                        <button
+                            onClick={(e) => { e.stopPropagation(); onEditBaseTier(); }}
                             className="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white p-2.5 rounded-xl transition-all shadow-md"
-                            title="Edit Attributes"
+                            title="Edit Base Tier"
                         >
                             <Sliders size={16} />
                         </button>
@@ -158,11 +164,11 @@ const ModernPlayerProfile = ({
                         <div className="flex items-center gap-1 bg-slate-950/60 px-2 py-1 rounded-xl border border-slate-800/80">
                             <span className="text-[9px] text-slate-500 font-black uppercase tracking-wider mr-1">Form</span>
                             {streaks.last5.map((r, i) => (
-                                <div 
-                                    key={i} 
+                                <div
+                                    key={i}
                                     className={`w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-black ${
-                                        r === 'W' ? 'bg-green-600 text-white' : 
-                                        r === 'D' ? 'bg-slate-500 text-white' : 
+                                        r === 'W' ? 'bg-green-600 text-white' :
+                                        r === 'D' ? 'bg-slate-500 text-white' :
                                         'bg-red-600 text-white'
                                     }`}
                                 >
@@ -189,7 +195,7 @@ const ModernPlayerProfile = ({
                             <Sparkles size={10} /> {streaks.cleanSheetStreak}CS
                         </div>
                     )}
-                    
+
                     {statsToUse.motms > 0 && (
                         <div className="bg-yellow-500/15 border border-yellow-500/30 text-yellow-400 text-[10px] font-black px-2 py-1 rounded-xl flex items-center gap-1">
                             <Trophy size={10} /> {statsToUse.motms} MOTM
@@ -221,59 +227,103 @@ const ModernPlayerProfile = ({
 
             {/* Profile Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-4 relative z-10">
-                {/* Left Panel: Attributes Slider Stats */}
-                <div className="bg-slate-950/40 border border-slate-800/80 rounded-xl p-3 flex flex-col justify-between">
-                    <h3 className="text-xs font-black text-slate-300 uppercase tracking-wider mb-2.5 flex items-center gap-1.5 pb-1.5 border-b border-slate-800/60">
-                        <Award size={13} className="text-cyan-500" /> Attributes
-                    </h3>
-                    <div className="space-y-2.5">
-                        <div>
-                            <div className="flex justify-between text-[10px] font-black mb-1">
-                                <span className={`text-slate-400 truncate ${fitnessBump > 0 ? 'text-green-400' : ''}`}>FITNESS / SPEED</span>
-                                <span className={`flex-shrink-0 ml-2 ${fitnessBump > 0 ? 'text-green-400' : 'text-slate-200'}`}>
-                                    {fitness} {fitnessBump > 0 && <span className="text-[9px] font-extrabold">(+{fitnessBump})</span>}
+                {/* Left Panel: Match Rating Breakdown & Recent Form (Replaces FIFA Sliders) */}
+                <div className="bg-slate-950/40 border border-slate-800/80 rounded-xl p-3 flex flex-col justify-between space-y-3">
+                    <div>
+                        <div className="flex items-center justify-between mb-2.5 pb-1.5 border-b border-slate-800/60">
+                            <h3 className="text-xs font-black text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                                <TrendingUp size={13} className="text-cyan-400" /> Match Ratings
+                            </h3>
+                            <span className="text-[9px] font-bold uppercase text-slate-500">0–10 Scale</span>
+                        </div>
+
+                        {/* Rolling Power Rating & Season Avg */}
+                        <div className="grid grid-cols-2 gap-2 mb-2.5">
+                            <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2 text-center">
+                                <span className="text-[8px] text-slate-500 font-black uppercase tracking-wider block">Power Rating</span>
+                                <span className={`text-base font-black font-mono ${getRatingColorClass(statsToUse.powerRating || baseTier.rating)}`}>
+                                    {powerRatingText}
+                                </span>
+                                <span className="text-[9px] text-slate-500 block">
+                                    {statsToUse.recentTrackedCount > 0 ? `Last ${statsToUse.recentTrackedCount} GP` : 'Base Tier'}
                                 </span>
                             </div>
-                            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                                <div className="h-full bg-gradient-to-r from-blue-500 to-cyan-400 rounded-full" style={{ width: `${fitness}%` }}></div>
+                            <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2 text-center">
+                                <span className="text-[8px] text-slate-500 font-black uppercase tracking-wider block">
+                                    {activeSeason !== 'all' ? `${activeSeason} Avg` : 'Tracked Avg'}
+                                </span>
+                                <span className={`text-base font-black font-mono ${hasTrackedInSeason ? getRatingColorClass(statsToUse.avgMatchRating) : 'text-slate-500'}`}>
+                                    {avgMcr}
+                                </span>
+                                <span className="text-[9px] text-slate-500 block">
+                                    {statsToUse.trackedMatchesPlayed || 0} tracked
+                                </span>
                             </div>
                         </div>
 
-                        <div>
-                            <div className="flex justify-between text-[10px] font-black mb-1">
-                                <span className={`text-slate-400 truncate ${passingBump > 0 ? 'text-green-400' : ''}`}>BALL CONTROL / PASS</span>
-                                <span className={`flex-shrink-0 ml-2 ${passingBump > 0 ? 'text-green-400' : 'text-slate-200'}`}>
-                                    {passing} {passingBump > 0 && <span className="text-[9px] font-extrabold">(+{passingBump})</span>}
-                                </span>
+                        {/* Last 5 Match Rating Pills */}
+                        <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5 mb-2.5">
+                            <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-slate-400 mb-1.5">
+                                <span>Last 5 Ratings</span>
+                                {statsToUse.lastFiveAvgRating > 0 && (
+                                    <span className="font-mono text-slate-300">Avg {statsToUse.lastFiveAvgRating.toFixed(1)}</span>
+                                )}
                             </div>
-                            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                                <div className="h-full bg-gradient-to-r from-blue-500 to-cyan-400 rounded-full" style={{ width: `${passing}%` }}></div>
-                            </div>
+                            {lastFiveDetailed.length > 0 ? (
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                    {lastFiveDetailed.map((entry, idx) => (
+                                        <div
+                                            key={entry.matchId || idx}
+                                            title={`${entry.result} · ${entry.goals}G ${entry.assists}A${entry.isMotm ? ' · MOTM' : ''}`}
+                                            className={`px-2 py-1 rounded-lg border text-[11px] font-mono font-black flex items-center gap-1 ${getRatingPillClass(entry.rating)}`}
+                                        >
+                                            <span>{entry.rating.toFixed(1)}</span>
+                                            <span className={`w-1.5 h-1.5 rounded-full ${
+                                                entry.result === 'W' ? 'bg-green-400' :
+                                                entry.result === 'D' ? 'bg-slate-400' : 'bg-red-400'
+                                            }`} />
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p className="text-[11px] text-slate-500">No tracked games in this view yet.</p>
+                            )}
                         </div>
 
-                        <div>
-                            <div className="flex justify-between text-[10px] font-black mb-1">
-                                <span className={`text-slate-400 truncate ${shootingBump > 0 ? 'text-green-400' : ''}`}>SHOOTING & FINISHING</span>
-                                <span className={`flex-shrink-0 ml-2 ${shootingBump > 0 ? 'text-green-400' : 'text-slate-200'}`}>
-                                    {shooting} {shootingBump > 0 && <span className="text-[9px] font-extrabold">(+{shootingBump})</span>}
+                        {/* Best Match & Defensive Conceded Avg */}
+                        {bestMatch ? (
+                            <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                    <span className="text-[9px] font-black uppercase tracking-wider text-yellow-400 block">Best Match</span>
+                                    <span className="text-[11px] font-bold text-slate-200 truncate block">{bestMatch.scoreline}</span>
+                                    <span className="text-[9px] text-slate-500">{bestMatch.goals}G · {bestMatch.assists}A · {bestMatch.dateLabel}</span>
+                                </div>
+                                <span className={`px-2 py-1 rounded-lg border font-mono font-black text-xs shrink-0 ${getRatingPillClass(bestMatch.rating)}`}>
+                                    {bestMatch.rating.toFixed(1)}
                                 </span>
                             </div>
-                            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                                <div className="h-full bg-gradient-to-r from-blue-500 to-cyan-400 rounded-full" style={{ width: `${shooting}%` }}></div>
+                        ) : (
+                            <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5 flex items-center gap-2 text-[11px] text-slate-400">
+                                <Shield size={14} className="text-slate-500 shrink-0" />
+                                <span>Play tracked games to unlock match rating breakdown.</span>
                             </div>
-                        </div>
+                        )}
+                    </div>
 
-                        <div>
-                            <div className="flex justify-between text-[10px] font-black mb-1">
-                                <span className={`text-slate-400 truncate ${defenseBump > 0 ? 'text-green-400' : ''}`}>DEFENSIVE AWARENESS</span>
-                                <span className={`flex-shrink-0 ml-2 ${defenseBump > 0 ? 'text-green-400' : 'text-slate-200'}`}>
-                                    {defense} {defenseBump > 0 && <span className="text-[9px] font-extrabold">(+{defenseBump})</span>}
-                                </span>
-                            </div>
-                            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                                <div className="h-full bg-gradient-to-r from-blue-500 to-cyan-400 rounded-full" style={{ width: `${defense}%` }}></div>
-                            </div>
-                        </div>
+                    {/* Base Tier Footer */}
+                    <div className="pt-2 border-t border-slate-800/60 flex items-center justify-between text-[10px]">
+                        <span className="text-slate-500 font-bold">
+                            Base Tier: <span className="text-purple-300">{baseTier.label} ({baseTier.rating.toFixed(1)})</span>
+                        </span>
+                        {canEdit && onEditBaseTier && (
+                            <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); onEditBaseTier(); }}
+                                className="text-blue-400 hover:text-blue-300 font-bold"
+                            >
+                                Change
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -293,12 +343,12 @@ const ModernPlayerProfile = ({
                             </button>
                         )}
                     </div>
-                    
+
                     <div className="grid grid-cols-2 gap-2 text-center">
                         <StatBox label="Played" value={statsToUse.gamesPlayed || 0} statKey="gamesPlayed" />
                         <StatBox label="Wins" value={winsFormatted} valueClass="text-green-400" statKey="wins" step={0.5} />
                         <StatBox label="Win Rate" value={`${winRate}%`} />
-                        <StatBox label="Match Rating" value={avgMcr !== 'N/A' ? `${avgMcr}/10` : 'N/A'} valueClass="text-purple-400" />
+                        <StatBox label="Avg GA" value={hasTrackedInSeason ? (statsToUse.avgGoalsAgainst || 0).toFixed(1) : 'N/A'} valueClass="text-cyan-400" />
                         <StatBox label="Goals" value={statsToUse.goals || 0} statKey="goals" />
                         <StatBox label="Assists" value={statsToUse.assists || 0} statKey="assists" />
                         <StatBox label="G+A" value={(statsToUse.goals || 0) + (statsToUse.assists || 0)} valueClass="text-yellow-500" />

@@ -2,8 +2,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Shirt, Shuffle, Send, Activity, Trash2, Share2, Users, Sparkles, Clock, Copy, X, RefreshCw, Link2 } from 'lucide-react';
 import { collection, query, orderBy, onSnapshot, setDoc, doc, serverTimestamp, deleteDoc } from 'firebase/firestore';
 import { db, PROJECT_ID, COLLECTIONS } from '../services/firebase';
-import { calculateOverall, getPlayerStats } from '../utils/helpers';
+import { calculatePowerRating, getRatingColorClass } from '../utils/statsEngine';
 import { calculateTeamChemistry, getChemistryLabel } from '../utils/teamChemistry';
+import {
+    buildTeamBalancePayload,
+    buildDeterministicBalancedTeams,
+    balanceTeamsFromServer
+} from '../services/teamBalancerService';
 import {
     buildTeamPreviewPayload,
     buildDeterministicTeamPreview,
@@ -31,10 +36,16 @@ const TEAM_DEFS = [
 
 const EMPTY_TEAMS = { blue: [], white: [], red: [], green: [] };
 
-const TeamGenerator = ({ players, matches, playerStreaks, defaultSeason = '2026', onLogMatch, upcomingTeams }) => {
+const TeamGenerator = ({ players, matches, playerStreaks, ratingWeights = {}, defaultSeason = '2026', onLogMatch, upcomingTeams }) => {
     const [confirmedPlayers, setConfirmedPlayers] = useState([]);
     const [teams, setTeams] = useState(EMPTY_TEAMS);
     const [checkinCount, setCheckinCount] = useState(0);
+
+    // AI Team Balancing state
+    const [isBalancing, setIsBalancing] = useState(false);
+    const [balanceRationale, setBalanceRationale] = useState(null);
+    const [balanceSource, setBalanceSource] = useState(null);
+    const [balanceError, setBalanceError] = useState(null);
 
     // Hype write-up state
     const [kickoffTime, setKickoffTime] = useState(DEFAULT_KICKOFF_TIME);
@@ -82,16 +93,13 @@ const TeamGenerator = ({ players, matches, playerStreaks, defaultSeason = '2026'
     }, [upcomingTeams, players]);
 
 
-    // Helper to calculate a player's dynamic active-season rating
-    const getDynamicRating = (player) => {
-        const dynamicStats = getPlayerStats(player, matches, defaultSeason);
-        const streaks = playerStreaks?.[player.id];
-        return calculateOverall(player, dynamicStats, streaks, true); // forceDynamic = true
-    };
+    // Rolling 0-10 Power Rating (last 12 tracked matches blended with Base Tier)
+    const getPowerInfo = (player) => calculatePowerRating(player, matches, ratingWeights);
+    const getDynamicRating = (player) => getPowerInfo(player).powerRating;
 
     const teamAvg = (list) => list.length > 0
-        ? Math.round(list.reduce((acc, p) => acc + getDynamicRating(p), 0) / list.length)
-        : 0;
+        ? (list.reduce((acc, p) => acc + getDynamicRating(p), 0) / list.length).toFixed(1)
+        : '0.0';
 
     // FIFA-style chemistry per team, recomputed when rosters or history change.
     const chemistryByTeam = useMemo(() => {
@@ -104,33 +112,58 @@ const TeamGenerator = ({ players, matches, playerStreaks, defaultSeason = '2026'
 
     const hasTeams = activeTeamDefs.some(t => teams[t.key].length > 0);
 
-    const generateTeams = () => {
+    // Instant local snake draft by 0-10 Power Rating
+    const generateQuickTeams = () => {
+        if (confirmedPlayers.length < 2) {
+            alert("Not enough players to generate teams!");
+            return;
+        }
+        const draft = buildDeterministicBalancedTeams(confirmedPlayers, matches, ratingWeights, isQuadMode);
+        setTeams(draft.teams);
+        setBalanceRationale(draft.rationale);
+        setBalanceSource('verified-local');
+        setBalanceError(null);
+    };
+
+    // AI-assisted balancing using rolling 0-10 Power Ratings, Base Tiers, attack/defense mix, and chemistry
+    const generateAiTeams = async () => {
         if (confirmedPlayers.length < 2) {
             alert("Not enough players to generate teams!");
             return;
         }
 
-        // 1. Sort by Rating (Best to Worst) using Dynamic 2026 Stats
-        const sorted = [...confirmedPlayers].sort((a, b) => getDynamicRating(b) - getDynamicRating(a));
+        setIsBalancing(true);
+        setBalanceError(null);
 
-        const next = { blue: [], white: [], red: [], green: [] };
+        const payload = buildTeamBalancePayload({
+            confirmedPlayers,
+            matches,
+            ratingWeights,
+            isQuadMode
+        });
 
-        if (isQuadMode) {
-            // 2. Snake Draft across 4 teams: 1,2,3,4,4,3,2,1,...
-            const snakePattern = ['blue', 'white', 'red', 'green', 'green', 'red', 'white', 'blue'];
-            sorted.forEach((p, index) => {
-                next[snakePattern[index % 8]].push(p);
-            });
-        } else {
-            // 2. Classic 2-team Snake Draft: A, B, B, A, A, B, B, A...
-            sorted.forEach((p, index) => {
-                const snakeOrder = index % 4;
-                if (snakeOrder === 0 || snakeOrder === 3) next.blue.push(p);
-                else next.white.push(p);
-            });
+        try {
+            const result = await balanceTeamsFromServer(payload);
+            const playerById = new Map(confirmedPlayers.map(p => [p.id, p]));
+            const hydrated = {
+                blue: (result.teams.blue || []).map(id => playerById.get(id)).filter(Boolean),
+                white: (result.teams.white || []).map(id => playerById.get(id)).filter(Boolean),
+                red: (result.teams.red || []).map(id => playerById.get(id)).filter(Boolean),
+                green: (result.teams.green || []).map(id => playerById.get(id)).filter(Boolean)
+            };
+            setTeams(hydrated);
+            setBalanceRationale(result.rationale);
+            setBalanceSource(result.source || 'openrouter');
+        } catch (err) {
+            console.warn('AI team balancer failed, using local Power Rating draft:', err);
+            const fallback = buildDeterministicBalancedTeams(confirmedPlayers, matches, ratingWeights, isQuadMode);
+            setTeams(fallback.teams);
+            setBalanceRationale(fallback.rationale);
+            setBalanceSource('verified-local');
+            setBalanceError(err.message || 'AI balancer unavailable — used Power Rating draft instead.');
+        } finally {
+            setIsBalancing(false);
         }
-
-        setTeams(next);
     };
 
     const movePlayer = (player, fromKey, toKey) => {
@@ -191,7 +224,7 @@ const TeamGenerator = ({ players, matches, playerStreaks, defaultSeason = '2026'
 
         const emojis = { blue: '🔵', white: '⚪️', red: '🔴', green: '🟢' };
         const teamText = (def) => `${emojis[def.key]} ${def.label.toUpperCase()} TEAM (Avg: ${teamAvg(teams[def.key])} · Chem: ${chemistryByTeam[def.key]?.score ?? 0})\n` +
-            teams[def.key].map(p => `- ${p.name} (${getDynamicRating(p)})`).join('\n');
+            teams[def.key].map(p => `- ${p.name} (${getDynamicRating(p).toFixed(1)})`).join('\n');
 
         let shareText;
         if (isQuadMode) {
@@ -298,31 +331,44 @@ const TeamGenerator = ({ players, matches, playerStreaks, defaultSeason = '2026'
                     {isQuadMode && <span className="block text-[10px] font-mono text-slate-500 normal-case tracking-wider mt-0.5">Game {def.game}</span>}
                 </h3>
                 <div className="space-y-2 min-h-[160px]">
-                    {teamList.map(p => (
-                        <div key={p.id} className="flex justify-between items-center bg-slate-800 p-2 rounded-lg border border-slate-700">
-                            <div className="flex items-center gap-2 min-w-0">
-                                <span className="font-bold text-xs sm:text-sm text-yellow-500 w-6 text-center flex-shrink-0">{getDynamicRating(p)}</span>
-                                <span className="text-white text-xs sm:text-sm font-semibold truncate">{p.name}</span>
-                            </div>
-                            <div className="flex items-center gap-1 flex-shrink-0">
-                                {otherDefs.map(target => (
-                                    <button
-                                        key={target.key}
-                                        onClick={() => movePlayer(p, def.key, target.key)}
-                                        title={`Move to ${target.label}`}
-                                        aria-label={`Move ${p.name} to ${target.label} team`}
-                                        className="p-2 rounded-lg hover:bg-slate-700 transition-colors"
+                    {teamList.map(p => {
+                        const power = getPowerInfo(p);
+                        return (
+                            <div key={p.id} className="flex justify-between items-center bg-slate-800 p-2 rounded-lg border border-slate-700">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <span
+                                        className={`font-mono font-black text-xs sm:text-sm w-8 text-center flex-shrink-0 ${getRatingColorClass(power.powerRating)}`}
+                                        title={power.recentCount > 0 ? `Power Rating from last ${power.recentCount} tracked games + ${power.baseTier.label} tier` : `${power.baseTier.label} Base Tier`}
                                     >
-                                        <span className={`block w-3.5 h-3.5 rounded-full ${target.dot}`}></span>
-                                    </button>
-                                ))}
+                                        {power.powerRating.toFixed(1)}
+                                    </span>
+                                    <span className="text-white text-xs sm:text-sm font-semibold truncate">{p.name}</span>
+                                    {power.recentCount === 0 && (
+                                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30 flex-shrink-0">
+                                            {power.baseTier.label}
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="flex items-center gap-1 flex-shrink-0">
+                                    {otherDefs.map(target => (
+                                        <button
+                                            key={target.key}
+                                            onClick={() => movePlayer(p, def.key, target.key)}
+                                            title={`Move to ${target.label}`}
+                                            aria-label={`Move ${p.name} to ${target.label} team`}
+                                            className="p-2 rounded-lg hover:bg-slate-700 transition-colors"
+                                        >
+                                            <span className={`block w-3.5 h-3.5 rounded-full ${target.dot}`}></span>
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
-                        </div>
-                    ))}
+                        );
+                    })}
                 </div>
                 <div className="mt-3 pt-2 border-t border-slate-700 grid grid-cols-2 gap-2">
                     <div className="text-center">
-                        <span className="text-slate-500 text-[10px] uppercase font-bold">Avg Rating</span>
+                        <span className="text-slate-500 text-[10px] uppercase font-bold">Avg Power</span>
                         <div className="text-lg sm:text-xl font-mono font-bold text-white">{teamAvg(teamList)}</div>
                     </div>
                     <div className="text-center">
@@ -364,8 +410,22 @@ const TeamGenerator = ({ players, matches, playerStreaks, defaultSeason = '2026'
                     )}
                 </h2>
                 <div className="flex flex-wrap gap-2 w-full md:w-auto">
-                    <button onClick={generateTeams} className="bg-purple-600 hover:bg-purple-500 text-white px-3 md:px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg flex-1 sm:flex-none">
-                        <Shuffle size={15} /> AI Generate {isQuadMode ? '(4 Teams)' : ''}
+                    <button
+                        onClick={generateAiTeams}
+                        disabled={isBalancing}
+                        className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-60 text-white px-3 md:px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg flex-1 sm:flex-none"
+                    >
+                        {isBalancing ? <RefreshCw size={15} className="animate-spin" /> : <Sparkles size={15} />}
+                        {isBalancing ? 'Balancing…' : `AI Balance ${isQuadMode ? '(4 Teams)' : ''}`}
+                    </button>
+
+                    <button
+                        onClick={generateQuickTeams}
+                        disabled={isBalancing}
+                        title="Instant snake draft by 0–10 Power Rating"
+                        className="bg-slate-700 hover:bg-slate-600 disabled:opacity-60 text-white px-3 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5"
+                    >
+                        <Shuffle size={15} /> Quick Draft
                     </button>
 
                     <button onClick={handleClearTeams} title="Unpublish from Dashboard" className="bg-red-600/20 text-red-400 border border-red-500/50 hover:bg-red-600 hover:text-white px-3 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all">
@@ -391,7 +451,25 @@ const TeamGenerator = ({ players, matches, playerStreaks, defaultSeason = '2026'
                             <button onClick={handleGenerateHype} disabled={isGeneratingPreview} className="bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white px-3 md:px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg disabled:opacity-60">
                                 <Sparkles size={15} className={isGeneratingPreview ? 'animate-spin' : ''} /> Generate Hype
                             </button>
-                            {isQuadMode ? (
+                            {balanceError && (
+                <div className="mb-4 text-xs text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-xl px-3.5 py-2.5">
+                    {balanceError}
+                </div>
+            )}
+
+            {balanceRationale && hasTeams && (
+                <div className="mb-4 bg-purple-950/30 border border-purple-500/30 rounded-xl p-3.5 text-xs sm:text-sm text-purple-100 flex items-start gap-2.5">
+                    <Sparkles size={15} className="text-purple-400 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-purple-300 block mb-0.5">
+                            {balanceSource === 'openrouter' ? 'AI Matchmaker Note' : 'Power Rating Draft'}
+                        </span>
+                        <span>{balanceRationale}</span>
+                    </div>
+                </div>
+            )}
+
+            {isQuadMode ? (
                                 <>
                                     <button onClick={() => handleStartLive(1)} className="bg-green-600 hover:bg-green-500 text-white px-3 md:px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg">
                                         <Activity size={15} /> Live Game 1
@@ -412,6 +490,24 @@ const TeamGenerator = ({ players, matches, playerStreaks, defaultSeason = '2026'
                     )}
                 </div>
             </div>
+
+            {balanceError && (
+                <div className="mb-4 text-xs text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-xl px-3.5 py-2.5">
+                    {balanceError}
+                </div>
+            )}
+
+            {balanceRationale && hasTeams && (
+                <div className="mb-4 bg-purple-950/30 border border-purple-500/30 rounded-xl p-3.5 text-xs sm:text-sm text-purple-100 flex items-start gap-2.5">
+                    <Sparkles size={15} className="text-purple-400 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-purple-300 block mb-0.5">
+                            {balanceSource === 'openrouter' ? 'AI Matchmaker Note' : 'Power Rating Draft'}
+                        </span>
+                        <span>{balanceRationale}</span>
+                    </div>
+                </div>
+            )}
 
             {isQuadMode ? (
                 <div className="space-y-6">
@@ -436,14 +532,14 @@ const TeamGenerator = ({ players, matches, playerStreaks, defaultSeason = '2026'
 
             {!hasTeams && (
                 <div className="text-center text-slate-500 italic mt-8">
-                    Click "AI Generate" to split the {confirmedPlayers.length} confirmed players{isQuadMode ? ' into 4 balanced teams' : ''}.
+                    Click "AI Balance" or "Quick Draft" to split the {confirmedPlayers.length} confirmed players{isQuadMode ? ' into 4 balanced teams' : ''}.
                 </div>
             )}
 
             {hasTeams && (
                 <div className="text-center text-slate-400 mt-8 text-sm max-w-3xl mx-auto bg-slate-900/50 p-4 rounded-lg border border-slate-700/50">
-                    <span className="font-bold text-slate-300 block mb-1">Why are these teams fair?</span>
-                    The AI Generate algorithm uses a snake draft pattern based on each player's dynamic rating. The rating is calculated from a blend of overall historical stats, recent performances, and current streaks, ensuring perfectly balanced teams.
+                    <span className="font-bold text-slate-300 block mb-1">How are teams balanced?</span>
+                    Each player's 0–10 Power Rating blends their last 12 tracked Match Ratings with their Starter Base Tier (for new or low-sample players). AI Balance also considers attacking vs. defensive balance and teammate chemistry — and you can still swap any player manually with the color dots.
                     {isQuadMode && <span className="block mt-2 text-purple-300">Big Night mode: 24+ players split into 4 equal squads. Game 1 (Blue vs White) kicks off first, followed by Game 2 (Red vs Green). Both matches count towards season stats.</span>}
                 </div>
             )}

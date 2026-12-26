@@ -1,22 +1,70 @@
 import { isMatchInSeason } from './helpers';
 import { getMatchDate } from './matchHelpers';
 
-// Default configurable weights for the 0-10 Match Contribution Rating (MCR)
+// Default configurable weights for the pickup-calibrated 0-10 Match Rating
 export const DEFAULT_RATING_WEIGHTS = {
     baseline: 6.0,
-    goalWeight: 1.0,
-    assistWeight: 0.7,
-    winBonus: 0.8,
-    drawBonus: 0.3,
-    lossPenalty: -0.3,
-    cleanSheetBonus: 0.7,
-    motmBonus: 0.8,
-    hatTrickBonus: 0.5,
-    ownGoalPenalty: -0.8,
+    goalWeight: 0.8,           // 1st goal (+0.8), diminishing on 2nd/3rd/4th+
+    assistWeight: 0.55,        // 1st assist (+0.55), diminishing on 2nd/3rd+
+    winBonus: 0.7,
+    drawBonus: 0.2,
+    lossPenalty: -0.4,
+    cleanSheetBonus: 0.8,      // 0 goals conceded
+    stingyDefenseBonus: 0.45,  // 1 goal conceded
+    solidDefenseBonus: 0.2,    // 2 goals conceded
+    leakyDefenseStep: -0.1,    // per goal conceded above 5 (capped at -0.4)
+    motmBonus: 0.6,
+    hatTrickBonus: 0.25,
+    ownGoalPenalty: -0.7,
+    goalShareCap: 0.35,        // up to +0.35 on win/draw (half on loss) for high share of team goals
     goalDiffMultiplier: 0.1,
-    goalDiffCap: 0.5,
+    goalDiffCap: 0.4,
     minRating: 0.0,
     maxRating: 10.0
+};
+
+// Starter base tiers for new / low-sample players (fades out via Bayesian smoothing as matches are logged)
+export const BASE_TIERS = {
+    developing: { id: 'developing', label: 'Developing', rating: 5.6, description: 'Newer or casual player building rhythm' },
+    regular: { id: 'regular', label: 'Regular', rating: 6.3, description: 'Solid Friday night regular (default)' },
+    strong: { id: 'strong', label: 'Strong', rating: 6.9, description: 'Consistent impact player' },
+    elite: { id: 'elite', label: 'Elite', rating: 7.5, description: 'Proven difference-maker / ringer' }
+};
+
+export const BASE_TIER_LIST = [
+    BASE_TIERS.developing,
+    BASE_TIERS.regular,
+    BASE_TIERS.strong,
+    BASE_TIERS.elite
+];
+
+export const DEFAULT_BASE_TIER = 'regular';
+export const POWER_RATING_WINDOW = 12;
+export const POWER_RATING_PRIOR_GAMES = 4;
+
+export const getPlayerBaseTier = (player) => {
+    const key = player?.baseTier;
+    if (key && BASE_TIERS[key]) return BASE_TIERS[key];
+    return BASE_TIERS[DEFAULT_BASE_TIER];
+};
+
+// FotMob-style color helper for 0-10 ratings
+export const getRatingColorClass = (rating) => {
+    const val = safeNum(rating, 0);
+    if (val >= 8.0) return 'text-yellow-400';
+    if (val >= 7.0) return 'text-green-400';
+    if (val >= 6.0) return 'text-cyan-400';
+    if (val > 0) return 'text-slate-300';
+    return 'text-slate-500';
+};
+
+export const getRatingPillClass = (rating) => {
+    const val = safeNum(rating, 0);
+    if (val >= 8.0) return 'bg-yellow-500/20 text-yellow-400 border-yellow-500/40';
+    if (val >= 7.0) return 'bg-green-500/20 text-green-400 border-green-500/40';
+    if (val >= 6.0) return 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40';
+    if (val > 0) return 'bg-slate-800 text-slate-300 border-slate-700';
+    return 'bg-slate-900 text-slate-500 border-slate-800';
 };
 
 // Sanitize a numeric value safely
@@ -110,7 +158,17 @@ export const deduplicateMatches = (matches = []) => {
     });
 };
 
-// Configurable 0-10 Match Contribution Rating (MCR) calculated purely in code
+// Diminishing-returns curve so multi-goal pickup games don't compress everyone to 10.0
+const computeDiminishingContribution = (count, firstWeight, multipliers) => {
+    let total = 0;
+    for (let i = 0; i < count; i += 1) {
+        const mult = i < multipliers.length ? multipliers[i] : multipliers[multipliers.length - 1];
+        total += firstWeight * mult;
+    }
+    return total;
+};
+
+// Configurable pickup-calibrated 0-10 Match Rating calculated purely in code
 export const calculateMatchContributionRating = (playerMatchStats, isMotm = false, customWeights = {}) => {
     if (!playerMatchStats || typeof playerMatchStats !== 'object') return 0;
 
@@ -123,42 +181,62 @@ export const calculateMatchContributionRating = (playerMatchStats, isMotm = fals
     const cleanSheet = Boolean(playerMatchStats.cleanSheet);
     const goalsFor = Math.max(0, safeNum(playerMatchStats.goalsFor));
     const goalsAgainst = Math.max(0, safeNum(playerMatchStats.goalsAgainst));
+    const hasScoreContext =
+        playerMatchStats.goalsFor !== undefined || playerMatchStats.goalsAgainst !== undefined;
 
     let rating = safeNum(w.baseline, 6.0);
 
-    // Attacking contributions
-    rating += goals * safeNum(w.goalWeight, 1.0);
-    rating += assists * safeNum(w.assistWeight, 0.7);
+    // 1. Attacking contributions (with diminishing returns)
+    const goalW = Math.max(0, safeNum(w.goalWeight, 0.8));
+    const assistW = Math.max(0, safeNum(w.assistWeight, 0.55));
+    rating += computeDiminishingContribution(goals, goalW, [1.0, 0.75, 0.5625, 0.375]);
+    rating += computeDiminishingContribution(assists, assistW, [1.0, 0.727, 0.455]);
     if (goals >= 3) {
-        rating += safeNum(w.hatTrickBonus, 0.5);
+        rating += Math.max(0, safeNum(w.hatTrickBonus, 0.25));
     }
 
-    // Match outcome bonus/penalty
+    // Team goal-share bonus: carrying a tight low-scoring game counts more than stat-padding a blowout
+    const goalShareCap = Math.max(0, safeNum(w.goalShareCap, 0.35));
+    if (goalsFor > 0 && goals + assists > 0 && goalShareCap > 0) {
+        const share = Math.min(1, (goals + assists) / goalsFor);
+        const effectiveCap = winVal >= 0.5 ? goalShareCap : goalShareCap * 0.45;
+        rating += share * effectiveCap;
+    }
+
+    // 2. Match outcome (normalize penalty signs so positive admin inputs still penalize)
     if (winVal >= 1) {
-        rating += safeNum(w.winBonus, 0.8);
+        rating += Math.max(0, safeNum(w.winBonus, 0.7));
     } else if (winVal === 0.5) {
-        rating += safeNum(w.drawBonus, 0.3);
+        rating += safeNum(w.drawBonus, 0.2);
     } else {
-        rating += safeNum(w.lossPenalty, -0.3);
+        rating -= Math.abs(safeNum(w.lossPenalty, -0.4));
     }
 
-    // Defensive & discipline contributions
-    if (cleanSheet) {
-        rating += safeNum(w.cleanSheetBonus, 0.7);
+    // 3. Defensive stinginess & discipline
+    if (cleanSheet || (hasScoreContext && goalsAgainst === 0)) {
+        rating += Math.max(0, safeNum(w.cleanSheetBonus, 0.8));
+    } else if (hasScoreContext && goalsAgainst === 1) {
+        rating += Math.max(0, safeNum(w.stingyDefenseBonus, 0.45));
+    } else if (hasScoreContext && goalsAgainst === 2) {
+        rating += Math.max(0, safeNum(w.solidDefenseBonus, 0.2));
+    } else if (hasScoreContext && goalsAgainst >= 6) {
+        const leakyStep = Math.abs(safeNum(w.leakyDefenseStep, -0.1));
+        rating -= Math.min(0.4, (goalsAgainst - 5) * leakyStep);
     }
+
     if (ownGoals > 0) {
-        rating += ownGoals * safeNum(w.ownGoalPenalty, -0.8);
+        rating -= ownGoals * Math.abs(safeNum(w.ownGoalPenalty, -0.7));
     }
 
-    // Goal differential factor (capped)
+    // 4. Goal differential factor (capped)
     const goalDiff = goalsFor - goalsAgainst;
-    const gdCap = Math.abs(safeNum(w.goalDiffCap, 0.5));
+    const gdCap = Math.abs(safeNum(w.goalDiffCap, 0.4));
     const gdEffect = Math.max(-gdCap, Math.min(gdCap, goalDiff * safeNum(w.goalDiffMultiplier, 0.1)));
     rating += gdEffect;
 
-    // Man of the Match bonus
+    // 5. Squad eye-test (Man of the Match)
     if (isMotm) {
-        rating += safeNum(w.motmBonus, 0.8);
+        rating += Math.max(0, safeNum(w.motmBonus, 0.6));
     }
 
     const minR = safeNum(w.minRating, 0.0);
@@ -166,6 +244,55 @@ export const calculateMatchContributionRating = (playerMatchStats, isMotm = fals
     const clamped = Math.max(minR, Math.min(maxR, rating));
 
     return Number(clamped.toFixed(1));
+};
+
+// Rolling Power Rating (0-10) across the player's last 12 tracked matches (all seasons),
+// smoothly blended with their Admin-set Base Tier so new players start accurately and
+// ratings carry smoothly across Jan 1 season rollovers.
+export const calculatePowerRating = (player, matches = [], customWeights = {}) => {
+    const baseTier = getPlayerBaseTier(player);
+    if (!player || !player.id) {
+        return {
+            powerRating: baseTier.rating,
+            rollingAvg: 0,
+            recentCount: 0,
+            baseTier,
+            confidencePct: 0
+        };
+    }
+
+    const cleanMatches = deduplicateMatches(matches);
+    const appearances = cleanMatches.filter(
+        (m) => m.stats && m.stats[player.id] && typeof m.stats[player.id] === 'object'
+    );
+    const recent = appearances.slice(0, POWER_RATING_WINDOW);
+
+    if (recent.length === 0) {
+        return {
+            powerRating: baseTier.rating,
+            rollingAvg: 0,
+            recentCount: 0,
+            baseTier,
+            confidencePct: 0
+        };
+    }
+
+    let sum = 0;
+    recent.forEach((m) => {
+        const isMotm = m.motm === player.id;
+        sum += calculateMatchContributionRating(m.stats[player.id], isMotm, customWeights);
+    });
+
+    const rollingAvg = sum / recent.length;
+    const blended = (sum + baseTier.rating * POWER_RATING_PRIOR_GAMES) / (recent.length + POWER_RATING_PRIOR_GAMES);
+
+    return {
+        powerRating: Number(blended.toFixed(1)),
+        rollingAvg: Number(rollingAvg.toFixed(1)),
+        recentCount: recent.length,
+        baseTier,
+        confidencePct: Math.round((recent.length / (recent.length + POWER_RATING_PRIOR_GAMES)) * 100)
+    };
 };
 
 // Calculate all players' MCR for a single match

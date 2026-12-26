@@ -2,10 +2,12 @@ import SEED_DATA from './seedData';
 import {
     deduplicateMatches,
     calculateMatchContributionRating,
+    calculatePowerRating,
+    getPlayerBaseTier,
     getLastFiveForm,
     safeNum
 } from './statsEngine';
-import { getMatchDate, isSameCalendarDay } from './matchHelpers';
+import { getMatchDate, isSameCalendarDay, formatMatchDate } from './matchHelpers';
 
 export const mapRating = (val) => {
     if (!val) return 60;
@@ -262,6 +264,13 @@ export const getPlayerStats = (player, matches = [], season = 'all', customWeigh
     const goalContributionsPerGame = gamesPlayed > 0 ? goalContrib / gamesPlayed : 0;
 
     const formInfo = getLastFiveForm(player, cleanMatches, season, customWeights);
+    const powerInfo = calculatePowerRating(player, cleanMatches, customWeights);
+    const trackedCount = matchStats.gamesPlayed || 0;
+    const baseTier = getPlayerBaseTier(player);
+    // Lightly smoothed season rating (2-game prior) for fair standings ranking without letting 1-game flukes jump veterans
+    const standingsRating = trackedCount > 0
+        ? Number((((matchStats.totalMatchRating || 0) + baseTier.rating * 2) / (trackedCount + 2)).toFixed(2))
+        : 0;
 
     return {
         goals,
@@ -280,14 +289,23 @@ export const getPlayerStats = (player, matches = [], season = 'all', customWeigh
         assistsPerGame,
         goalContributionsPerGame,
         avgMatchRating: matchStats.avgMatchRating || 0,
-        trackedMatchesPlayed: matchStats.gamesPlayed || 0,
+        bestMatchRating: matchStats.bestMatchRating || 0,
+        bestMatchInfo: matchStats.bestMatchInfo || null,
+        avgGoalsAgainst: matchStats.avgGoalsAgainst || 0,
+        standingsRating,
+        powerRating: powerInfo.powerRating,
+        rollingAvgRating: powerInfo.rollingAvg,
+        recentTrackedCount: powerInfo.recentCount,
+        baseTier: powerInfo.baseTier,
+        trackedMatchesPlayed: trackedCount,
         lastFiveForm: formInfo.results,
         lastFiveFormSummary: formInfo.summary,
-        lastFiveDetailed: formInfo.detailed
+        lastFiveDetailed: formInfo.detailed,
+        lastFiveAvgRating: formInfo.averageRating
     };
 };
 
-// Calculate stats dynamically from a list of matches (handles deduplication, incomplete records, and MCR)
+// Calculate stats dynamically from a list of matches (handles deduplication, incomplete records, and 0-10 Match Rating)
 export const calculateStatsFromMatches = (player, matches = [], customWeights = {}) => {
     let stats = {
         goals: 0,
@@ -301,7 +319,10 @@ export const calculateStatsFromMatches = (player, matches = [], customWeights = 
         hatTricks: 0,
         motms: 0,
         totalMatchRating: 0,
-        avgMatchRating: 0
+        avgMatchRating: 0,
+        bestMatchRating: 0,
+        bestMatchInfo: null,
+        avgGoalsAgainst: 0
     };
 
     if (!player || !player.id) return stats;
@@ -332,11 +353,31 @@ export const calculateStatsFromMatches = (player, matches = [], customWeights = 
 
             const matchRating = calculateMatchContributionRating(pStats, isMotm, customWeights);
             stats.totalMatchRating += matchRating;
+
+            if (matchRating > stats.bestMatchRating) {
+                const labels = m.teamLabels || { blue: 'Blue', white: 'White' };
+                const isBlue = pStats.team === 'blue';
+                const teamLabel = isBlue ? labels.blue : labels.white;
+                const oppLabel = isBlue ? labels.white : labels.blue;
+                stats.bestMatchRating = matchRating;
+                stats.bestMatchInfo = {
+                    rating: matchRating,
+                    goals: pGoals,
+                    assists: pAssists,
+                    cleanSheet: Boolean(pStats.cleanSheet),
+                    isMotm,
+                    scoreline: `${teamLabel} ${pGF}–${pGA} ${oppLabel}`,
+                    dateLabel: formatMatchDate(m)
+                };
+            }
         }
     });
 
     stats.avgMatchRating = stats.gamesPlayed > 0
         ? Number((stats.totalMatchRating / stats.gamesPlayed).toFixed(1))
+        : 0;
+    stats.avgGoalsAgainst = stats.gamesPlayed > 0
+        ? Number((stats.goalsAgainst / stats.gamesPlayed).toFixed(1))
         : 0;
 
     return stats;

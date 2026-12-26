@@ -21,7 +21,7 @@ import {
 import { db, PROJECT_ID, COLLECTIONS } from './services/firebase';
 import { compressImage, getPlayerStats, getPlayerHistoricalBaseline, calculateStatsFromMatches, getSeasonFieldName } from './utils/helpers';
 import { getMatchDate } from './utils/matchHelpers';
-import { computeMatchFingerprint } from './utils/statsEngine';
+import { computeMatchFingerprint, BASE_TIER_LIST, DEFAULT_BASE_TIER } from './utils/statsEngine';
 import {
   buildVerifiedMatchPayload,
   generateMatchReportFromServer,
@@ -66,14 +66,14 @@ export default function FridayNightFUT() {
   const [generatingMatchId, setGeneratingMatchId] = useState(null);
   const [reportErrors, setReportErrors] = useState({});
 
-  // NEW: State for Editing Ratings
-  const [showRatingsModal, setShowRatingsModal] = useState(false);
-  const [ratingsForm, setRatingsForm] = useState({ fitness: 3, control: 3, shooting: 3, defense: 3 });
+  // State for Editing Starter Base Tier (replaces legacy FIFA sliders)
+  const [showBaseTierModal, setShowBaseTierModal] = useState(false);
+  const [selectedBaseTier, setSelectedBaseTier] = useState(DEFAULT_BASE_TIER);
 
   const handleSelectPlayer = (player, season = 'all') => {
     setSelectedPlayerForEdit(player);
     setSelectedPlayerSeason(season);
-    setShowRatingsModal(false);
+    setShowBaseTierModal(false);
   };
 
   // A fresh object each time so StatsView reacts even if the same tab is requested twice
@@ -355,12 +355,12 @@ export default function FridayNightFUT() {
     setSelectedPlayerForEdit({ ...selectedPlayerForEdit, photoUrl: base64 });
   };
 
-  const handleSaveRatings = async () => {
-    if (!selectedPlayerForEdit) return;
-    const playerRef = doc(db, 'artifacts', PROJECT_ID, 'public', 'data', COLLECTIONS.PLAYERS, selectedPlayerForEdit.id);
-    await updateDoc(playerRef, { ratings: ratingsForm });
-    setSelectedPlayerForEdit({ ...selectedPlayerForEdit, ratings: ratingsForm });
-    setShowRatingsModal(false);
+  const handleSaveBaseTier = async () => {
+    if (!activePlayerForModal) return;
+    const playerRef = doc(db, 'artifacts', PROJECT_ID, 'public', 'data', COLLECTIONS.PLAYERS, activePlayerForModal.id);
+    await updateDoc(playerRef, { baseTier: selectedBaseTier });
+    setSelectedPlayerForEdit({ ...activePlayerForModal, baseTier: selectedBaseTier });
+    setShowBaseTierModal(false);
   };
 
   const handleStatChange = async (statName, change, targetSeason = 'all') => {
@@ -513,6 +513,7 @@ export default function FridayNightFUT() {
           upcomingTeams={upcomingTeams}
           matches={matches}
           playerStreaks={playerStreaks}
+          ratingWeights={ratingWeights}
           defaultSeason={defaultSeason}
           onLogMatch={(teams, matchType = 'add-match') => { setMatchSetup(teams); setView(matchType); }}
         />
@@ -584,7 +585,7 @@ export default function FridayNightFUT() {
               </button>
             </div>
 
-            {!showRatingsModal ? (
+            {!showBaseTierModal ? (
               <>
                 <div className="mb-4">
                   <ModernPlayerProfile
@@ -601,9 +602,9 @@ export default function FridayNightFUT() {
                     streaks={playerStreaks[activePlayerForModal.id]}
                     ratingWeights={ratingWeights}
                     seasonStats={getPlayerStats(activePlayerForModal, matches, selectedPlayerSeason, ratingWeights)}
-                    onEditRatings={() => {
-                      setRatingsForm(activePlayerForModal.ratings || { fitness: 3, control: 3, shooting: 3, defense: 3 });
-                      setShowRatingsModal(true);
+                    onEditBaseTier={() => {
+                      setSelectedBaseTier(activePlayerForModal.baseTier || DEFAULT_BASE_TIER);
+                      setShowBaseTierModal(true);
                     }}
                   />
                 </div>
@@ -641,35 +642,48 @@ export default function FridayNightFUT() {
               </>
             ) : (
               <div className="bg-slate-800 rounded-2xl p-5 sm:p-6 shadow-2xl border border-slate-700">
-                <div className="flex justify-between items-center mb-6">
+                <div className="flex justify-between items-center mb-3">
                   <h3 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
-                    <Sliders size={20} className="text-yellow-500" /> Edit Attributes
+                    <Sliders size={20} className="text-purple-400" /> Starter Base Tier
                   </h3>
-                  <button onClick={() => setShowRatingsModal(false)} className="text-slate-500 hover:text-white"><X size={20} /></button>
+                  <button onClick={() => setShowBaseTierModal(false)} className="text-slate-500 hover:text-white"><X size={20} /></button>
                 </div>
 
-                <div className="space-y-6">
-                  {['fitness', 'control', 'shooting', 'defense'].map(attr => (
-                    <div key={attr}>
-                      <div className="flex justify-between text-sm mb-2">
-                        <label className="font-bold text-slate-300 capitalize">{attr === 'defense' ? 'Defensive Awareness' : attr === 'fitness' ? 'Fitness / Speed' : attr === 'control' ? 'Ball Control / Passing' : 'Shooting & Finishing'}</label>
-                        <span className="font-mono text-yellow-500">{ratingsForm[attr]}</span>
-                      </div>
-                      <input
-                        type="range" min="1" max="5" step="0.1"
-                        value={ratingsForm[attr]}
-                        onChange={(e) => setRatingsForm({ ...ratingsForm, [attr]: parseFloat(e.target.value) })}
-                        className="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer"
-                      />
-                    </div>
-                  ))}
+                <p className="text-xs text-slate-400 mb-5 leading-relaxed">
+                  Sets the starting baseline for <strong className="text-white">{activePlayerForModal.name}</strong> in Team Generator. As they play tracked matches, their real 0–10 Match Ratings smoothly take over.
+                </p>
+
+                <div className="space-y-2.5">
+                  {BASE_TIER_LIST.map((tier) => {
+                    const isSelected = selectedBaseTier === tier.id;
+                    return (
+                      <button
+                        key={tier.id}
+                        type="button"
+                        onClick={() => setSelectedBaseTier(tier.id)}
+                        className={`w-full text-left p-3.5 rounded-xl border-2 transition-all flex items-center justify-between gap-3 ${
+                          isSelected
+                            ? 'bg-purple-500/15 border-purple-500 text-white shadow-md'
+                            : 'bg-slate-900/70 border-slate-700 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        <div>
+                          <div className="font-black text-sm">{tier.label}</div>
+                          <div className="text-[11px] text-slate-400">{tier.description}</div>
+                        </div>
+                        <span className="font-mono font-black text-base text-purple-300 shrink-0">
+                          {tier.rating.toFixed(1)}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <button
-                  onClick={handleSaveRatings}
-                  className="w-full mt-8 bg-green-600 hover:bg-green-500 text-white font-bold py-3 rounded-xl shadow-lg"
+                  onClick={handleSaveBaseTier}
+                  className="w-full mt-6 bg-green-600 hover:bg-green-500 text-white font-bold py-3 rounded-xl shadow-lg"
                 >
-                  Save Attributes
+                  Save Base Tier
                 </button>
               </div>
             )}

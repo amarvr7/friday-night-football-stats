@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { ArrowDown, ArrowUp, BarChart2, Search, Plus, Edit2, Trash2, Share2, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
-import { calculateOverall, getPlayerStats, BASE_SEASONS } from '../utils/helpers';
+import { getPlayerStats, BASE_SEASONS } from '../utils/helpers';
+import { getRatingColorClass } from '../utils/statsEngine';
 import { filterMatchesBySeason, getMatchSummary } from '../utils/matchHelpers';
 import LeaderboardGrid from './LeaderboardGrid';
 import CompareView from './CompareView';
@@ -34,7 +35,7 @@ const StatsView = ({
     generatingMatchId = null,
     reportErrors = {}
 }) => {
-    const [sortField, setSortField] = useState('overall');
+    const [sortField, setSortField] = useState('standingsRating');
     const [sortDesc, setSortDesc] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedYear, setSelectedYear] = useState(navRequest?.season || null);
@@ -58,11 +59,10 @@ const StatsView = ({
 
             return {
                 ...p,
-                ...dynamicStats,
-                overall: calculateOverall(p, dynamicStats, playerStreaks && playerStreaks[p.id], filterYear !== 'all')
+                ...dynamicStats
             };
         }).filter(p => filterYear === 'all' || p.gamesPlayed > 0);
-    }, [players, matches, filterYear, playerStreaks, ratingWeights]);
+    }, [players, matches, filterYear, ratingWeights]);
 
     const sortedData = useMemo(() => {
         let data = [...processedPlayers];
@@ -258,8 +258,8 @@ const StatsView = ({
                                 <thead className="bg-slate-900 text-slate-400 uppercase font-bold text-[10px] sm:text-xs border-b border-slate-700">
                                     <tr>
                                         <SortHeader field="name" label="Player" stickyLeft />
-                                        <SortHeader field="overall" label="OVR" />
-                                        <SortHeader field="avgMatchRating" label="MCR" />
+                                        <SortHeader field="avgMatchRating" label="Rating" />
+                                        <SortHeader field="powerRating" label="Power" />
                                         <SortHeader field="gamesPlayed" label="GP" />
                                         <SortHeader field="wins" label="Wins" />
                                         <SortHeader field="winRate" label="Win %" />
@@ -296,8 +296,8 @@ const StatsView = ({
                                                     <span className="truncate max-w-[105px] sm:max-w-[160px]">{p.name}</span>
                                                 </div>
                                             </td>
-                                            <td className="p-2.5 sm:p-3 font-black text-cyan-400">{p.overall}</td>
-                                            <td className="p-2.5 sm:p-3 font-mono font-bold text-purple-400">{p.avgMatchRating > 0 ? p.avgMatchRating.toFixed(1) : '-'}</td>
+                                            <td className={`p-2.5 sm:p-3 font-mono font-black ${p.avgMatchRating > 0 ? getRatingColorClass(p.avgMatchRating) : 'text-slate-500'}`}>{p.avgMatchRating > 0 ? p.avgMatchRating.toFixed(1) : '—'}</td>
+                                            <td className="p-2.5 sm:p-3 font-mono font-bold text-purple-400">{p.powerRating > 0 ? p.powerRating.toFixed(1) : '—'}</td>
                                             <td className="p-2.5 sm:p-3 font-mono">{p.gamesPlayed}</td>
                                             <td className="p-2.5 sm:p-3 font-mono text-green-400">{p.wins % 1 === 0 ? p.wins : p.wins.toFixed(1)}</td>
                                             <td className="p-2.5 sm:p-3 font-mono">{p.winRate.toFixed(0)}%</td>

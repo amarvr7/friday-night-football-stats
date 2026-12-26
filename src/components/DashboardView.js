@@ -3,7 +3,7 @@ import { Shirt, Zap, TrendingUp, Sparkles } from 'lucide-react';
 import CheckInSystem from './CheckInSystem';
 import LeaderboardRow from './LeaderboardRow';
 import LastMatchCard from './LastMatchCard';
-import { calculateOverall, getPlayerStats, BASE_SEASONS } from '../utils/helpers';
+import { getPlayerStats, BASE_SEASONS } from '../utils/helpers';
 import { getPremierLeagueLeaderboards } from '../utils/statsEngine';
 
 // Thursday/Friday are match-planning days: check-in goes first. Otherwise lead with the result.
@@ -45,25 +45,28 @@ export default function DashboardView({
         />
     );
 
-    // Process Players with unified getPlayerStats
+    // Process Players with unified 0-10 Match Ratings
     const dashboardData = useMemo(() => {
         const data = players.map(p => {
             const dynamicStats = getPlayerStats(p, matches, filterYear, ratingWeights);
 
             return {
                 ...p,
-                ...dynamicStats,
-                // Recalculate OVR based on these stats
-                overall: calculateOverall(p, dynamicStats, playerStreaks && playerStreaks[p.id], filterYear !== 'all')
+                ...dynamicStats
             };
         });
 
         // Filter out 0 games for the Standings List
         const activePlayers = data.filter(p => p.gamesPlayed > 0);
 
-        // Sort by Overall
-        return activePlayers.sort((a, b) => b.overall - a.overall);
-    }, [players, matches, filterYear, playerStreaks, ratingWeights]);
+        // Sort tracked players by smoothed 0-10 Match Rating (prevents 1-game flukes), then wins & goal contributions
+        return activePlayers.sort((a, b) => {
+            if (b.standingsRating !== a.standingsRating) return b.standingsRating - a.standingsRating;
+            if (b.avgMatchRating !== a.avgMatchRating) return b.avgMatchRating - a.avgMatchRating;
+            if (b.wins !== a.wins) return b.wins - a.wins;
+            return b.goalContrib - a.goalContrib;
+        });
+    }, [players, matches, filterYear, ratingWeights]);
 
     // Premier League-style Leaderboards: Golden Boot, Playmaker, Most Wins, Clean Sheets
     const plLeaderboards = useMemo(
@@ -289,7 +292,7 @@ export default function DashboardView({
                             <LeaderboardRow
                                 player={player}
                                 rank={idx + 1}
-                                overall={player.overall}
+                                rating={player.avgMatchRating}
                                 stats={player}
                                 showAssists={true}
                             />

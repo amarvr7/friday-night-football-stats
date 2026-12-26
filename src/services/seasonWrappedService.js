@@ -1,5 +1,4 @@
 import {
-    calculateOverall,
     getPlayerStats,
     getSeasonManualStats
 } from '../utils/helpers';
@@ -225,8 +224,7 @@ export const buildSeasonWrappedPayload = (
             return {
                 id: p.id,
                 name: p.name,
-                ...stats,
-                overall: calculateOverall(p, stats, playerStreaks?.[p.id], true)
+                ...stats
             };
         })
         .filter((p) => p.gamesPlayed > 0);
@@ -291,7 +289,7 @@ export const buildSeasonWrappedPayload = (
     const mvpWinner =
         mvpCandidates[0] ||
         boards.matchRating[0] ||
-        [...activePlayers].sort((a, b) => b.overall - a.overall || b.goalContrib - a.goalContrib)[0] ||
+        [...activePlayers].sort((a, b) => b.standingsRating - a.standingsRating || b.goalContrib - a.goalContrib)[0] ||
         null;
 
     const goldenBootWinner = boards.goldenBoot[0] || null;
@@ -321,13 +319,12 @@ export const buildSeasonWrappedPayload = (
             : null;
 
     const topStandings = [...activePlayers]
-        .sort((a, b) => b.overall - a.overall || b.goalContrib - a.goalContrib)
+        .sort((a, b) => b.standingsRating - a.standingsRating || b.avgMatchRating - a.avgMatchRating || b.goalContrib - a.goalContrib)
         .slice(0, 5)
         .map((p, idx) => ({
             rank: idx + 1,
             playerId: p.id,
             name: p.name,
-            overall: p.overall,
             gamesPlayed: p.gamesPlayed,
             wins: Number(p.wins.toFixed(1)),
             winRate: Math.round(p.winRate),
@@ -357,7 +354,7 @@ export const buildSeasonWrappedPayload = (
                 ? formatWinner(
                       mvpWinner,
                       'Avg Match Rating',
-                      mvpWinner.avgMatchRating > 0 ? `${mvpWinner.avgMatchRating.toFixed(1)}/10` : `${mvpWinner.overall} OVR`,
+                      mvpWinner.avgMatchRating > 0 ? `${mvpWinner.avgMatchRating.toFixed(1)}/10` : `${mvpWinner.powerRating.toFixed(1)}/10`,
                       `${mvpWinner.goals}G · ${mvpWinner.assists}A · ${mvpWinner.gamesPlayed} GP`
                   )
                 : null,

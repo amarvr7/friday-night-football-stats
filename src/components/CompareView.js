@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { GitCompareArrows, Swords, Users, ArrowLeftRight } from 'lucide-react';
-import { calculateOverall, getPlayerStats } from '../utils/helpers';
+import { getPlayerStats } from '../utils/helpers';
 import { getHeadToHead } from '../utils/matchHelpers';
 
 const STAT_ROWS = [
-    { key: 'overall', label: 'Overall', format: 'int' },
+    { key: 'avgMatchRating', label: 'Match Rating', format: 'rating' },
+    { key: 'powerRating', label: 'Power Rating', format: 'rating' },
     { key: 'gamesPlayed', label: 'Played', format: 'int' },
     { key: 'wins', label: 'Wins', format: 'wins' },
     { key: 'winRate', label: 'Win %', format: 'pct' },
@@ -22,6 +23,7 @@ const STAT_ROWS = [
 
 const formatValue = (value, format) => {
     const num = Number(value) || 0;
+    if (format === 'rating') return num > 0 ? num.toFixed(1) : '—';
     if (format === 'pct') return `${num.toFixed(0)}%`;
     if (format === 'dec') return num.toFixed(2);
     if (format === 'wins') return num % 1 === 0 ? num : num.toFixed(1);
@@ -30,13 +32,9 @@ const formatValue = (value, format) => {
 
 const pctOf = (part, total) => (total > 0 ? Math.round((part / total) * 100) : 50);
 
-const buildComparableStats = (player, matches, filterYear, playerStreaks, ratingWeights = {}) => {
+const buildComparableStats = (player, matches, filterYear, ratingWeights = {}) => {
     if (!player) return null;
-    const stats = getPlayerStats(player, matches, filterYear, ratingWeights);
-    return {
-        ...stats,
-        overall: calculateOverall(player, stats, playerStreaks?.[player.id], filterYear !== 'all')
-    };
+    return getPlayerStats(player, matches, filterYear, ratingWeights);
 };
 
 const PlayerPicker = ({ label, value, onChange, players, excludeId, align = 'left' }) => {
@@ -127,8 +125,8 @@ const CompareView = ({ players, matches, playerStreaks, ratingWeights = {}, filt
     const playerA = players.find(p => p.id === idA) || null;
     const playerB = players.find(p => p.id === idB) || null;
 
-    const statsA = useMemo(() => buildComparableStats(playerA, matches, filterYear, playerStreaks, ratingWeights), [playerA, matches, filterYear, playerStreaks, ratingWeights]);
-    const statsB = useMemo(() => buildComparableStats(playerB, matches, filterYear, playerStreaks, ratingWeights), [playerB, matches, filterYear, playerStreaks, ratingWeights]);
+    const statsA = useMemo(() => buildComparableStats(playerA, matches, filterYear, ratingWeights), [playerA, matches, filterYear, ratingWeights]);
+    const statsB = useMemo(() => buildComparableStats(playerB, matches, filterYear, ratingWeights), [playerB, matches, filterYear, ratingWeights]);
 
     const headToHead = useMemo(() => {
         if (!playerA || !playerB) return null;

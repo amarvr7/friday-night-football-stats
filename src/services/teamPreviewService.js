@@ -27,7 +27,7 @@ export const buildTeamPreviewPayload = ({
     const avg = (list) => {
         const rated = list.map((p) => rate(p)).filter((r) => typeof r === 'number');
         if (rated.length === 0) return null;
-        return Math.round(rated.reduce((acc, r) => acc + r, 0) / rated.length);
+        return Number((rated.reduce((acc, r) => acc + r, 0) / rated.length).toFixed(1));
     };
 
     return {

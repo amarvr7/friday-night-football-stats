@@ -7,7 +7,7 @@ import {
     orderBy
 } from 'firebase/firestore';
 import { db, PROJECT_ID, COLLECTIONS } from '../services/firebase';
-import { calculateOverall, calculateStreaks, getPlayerStats, getAvailableSeasons, getDefaultSeason } from '../utils/helpers';
+import { calculateStreaks, getPlayerStats, getAvailableSeasons, getDefaultSeason } from '../utils/helpers';
 import { DEFAULT_RATING_WEIGHTS, deduplicateMatches } from '../utils/statsEngine';
 
 export default function useAppModel(user, loggedIn) {
@@ -69,12 +69,19 @@ export default function useAppModel(user, loggedIn) {
         };
     }, [user, loggedIn]);
 
-    // Derived Data
+    // Derived Data (ranked by smoothed 0-10 Match Rating, then wins & goal contributions)
     const sortedPlayers = useMemo(() => {
         return [...players].sort((a, b) => {
             const bStats = getPlayerStats(b, matches, 'all', ratingWeights);
             const aStats = getPlayerStats(a, matches, 'all', ratingWeights);
-            return calculateOverall(b, bStats) - calculateOverall(a, aStats);
+            if (bStats.standingsRating !== aStats.standingsRating) {
+                return bStats.standingsRating - aStats.standingsRating;
+            }
+            if (bStats.avgMatchRating !== aStats.avgMatchRating) {
+                return bStats.avgMatchRating - aStats.avgMatchRating;
+            }
+            if (bStats.wins !== aStats.wins) return bStats.wins - aStats.wins;
+            return bStats.goalContrib - aStats.goalContrib;
         });
     }, [players, matches, ratingWeights]);
 

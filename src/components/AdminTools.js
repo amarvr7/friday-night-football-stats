@@ -184,15 +184,17 @@ export default function AdminTools({ user, players, matches = [], availableLegen
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                         {[
                             { key: 'baseline', label: 'Base Rating', step: 0.1 },
-                            { key: 'goalWeight', label: 'Goal (+)', step: 0.1 },
-                            { key: 'assistWeight', label: 'Assist (+)', step: 0.1 },
-                            { key: 'winBonus', label: 'Win Bonus (+)', step: 0.1 },
-                            { key: 'drawBonus', label: 'Draw Bonus (+)', step: 0.1 },
-                            { key: 'lossPenalty', label: 'Loss Penalty (-)', step: 0.1 },
-                            { key: 'cleanSheetBonus', label: 'Clean Sheet (+)', step: 0.1 },
-                            { key: 'motmBonus', label: 'MOTM Bonus (+)', step: 0.1 },
-                            { key: 'hatTrickBonus', label: 'Hat-Trick (+)', step: 0.1 },
-                            { key: 'ownGoalPenalty', label: 'Own Goal (-)', step: 0.1 }
+                            { key: 'goalWeight', label: '1st Goal (+)', step: 0.05 },
+                            { key: 'assistWeight', label: '1st Assist (+)', step: 0.05 },
+                            { key: 'winBonus', label: 'Win Bonus (+)', step: 0.05 },
+                            { key: 'drawBonus', label: 'Draw Bonus (+)', step: 0.05 },
+                            { key: 'lossPenalty', label: 'Loss Penalty (-)', step: 0.05 },
+                            { key: 'cleanSheetBonus', label: 'Clean Sheet 0 GA (+)', step: 0.05 },
+                            { key: 'stingyDefenseBonus', label: 'Stingy 1 GA (+)', step: 0.05 },
+                            { key: 'solidDefenseBonus', label: 'Solid 2 GA (+)', step: 0.05 },
+                            { key: 'motmBonus', label: 'MOTM Bonus (+)', step: 0.05 },
+                            { key: 'hatTrickBonus', label: 'Hat-Trick (+)', step: 0.05 },
+                            { key: 'ownGoalPenalty', label: 'Own Goal (-)', step: 0.05 }
                         ].map(item => (
                             <div key={item.key} className="bg-slate-900 p-2.5 rounded-lg border border-slate-800">
                                 <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
